@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  output: "export",
+  // headers() is not supported with static export —
+  // iframe headers are set in firebase.json instead.
 };
 
 export default nextConfig;

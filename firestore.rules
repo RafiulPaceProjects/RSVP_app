@@ -1,0 +1,122 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() > 3
+        && email.size() <= 254
+        && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isValidPendingUnknownSignupRequest() {
+      return request.resource.data.keys().hasOnly(['fullName', 'email', 'status', 'createdAt'])
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.fullName.size() <= 200
+        && isValidEmail(request.resource.data.email)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+    }
+
+    function isValidPendingEmailChangeRequest() {
+      return request.resource.data.keys().hasOnly([
+          'guestId',
+          'fullName',
+          'oldEmail',
+          'requestedEmail',
+          'status',
+          'createdAt'
+        ])
+        && request.resource.data.guestId is string
+        && request.resource.data.guestId.size() > 0
+        && request.resource.data.guestId.size() <= 200
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
+        && request.resource.data.fullName.size() <= 200
+        && isValidEmail(request.resource.data.oldEmail)
+        && isValidEmail(request.resource.data.requestedEmail)
+        && request.resource.data.oldEmail != request.resource.data.requestedEmail
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
+    }
+
+    function isAllowedAdminEmail() {
+      return signedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email == "hello@tinds.com";
+    }
+
+    function adminPath() {
+      return /databases/$(database)/documents/admin_users/$(request.auth.uid);
+    }
+
+    function isAdmin() {
+      return isAllowedAdminEmail() || (
+        signedIn()
+        && exists(adminPath())
+        && get(adminPath()).data.isActive == true
+        && get(adminPath()).data.role == 'admin'
+      );
+    }
+
+    function isGuestSelf() {
+      return signedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email == resource.data.email;
+    }
+
+    function guestMatchesAuth(guestId) {
+      return signedIn()
+        && request.auth.token.email is string
+        && exists(/databases/$(database)/documents/guests/$(guestId))
+        && get(/databases/$(database)/documents/guests/$(guestId)).data.email == request.auth.token.email;
+    }
+
+    match /guest_search_index/{guestId} {
+      allow get: if resource.data.status == 'active';
+      allow list: if request.query.limit != null && request.query.limit <= 5;
+      allow write: if isAdmin();
+    }
+
+    match /guests/{guestId} {
+      allow get: if isAdmin() || isGuestSelf();
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isGuestSelf() && 
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rsvpStatus', 'updatedAt'])
+      );
+    }
+
+    match /rsvps/{rsvpId} {
+      allow create: if signedIn()
+        &&
+        request.resource.data.guestId is string &&
+        request.auth.token.email is string &&
+        request.resource.data.email == request.auth.token.email &&
+        guestMatchesAuth(request.resource.data.guestId);
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /unknown_signup_requests/{requestId} {
+      allow create: if isValidPendingUnknownSignupRequest();
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /email_change_requests/{requestId} {
+      allow create: if isValidPendingEmailChangeRequest();
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /admin_users/{userId} {
+      allow get: if isAdmin() || (signedIn() && request.auth.uid == userId);
+      allow list: if isAdmin();
+      allow create, update: if isAllowedAdminEmail() && request.auth.uid == userId;
+      allow delete: if false;
+    }
+  }
+}

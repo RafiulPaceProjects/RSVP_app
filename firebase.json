@@ -1,0 +1,61 @@
+{
+  "hosting": {
+    "public": "out",
+    "cleanUrls": true,
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "headers": [
+      {
+        "source": "/widget/**",
+        "headers": [
+          {
+            "key": "X-Frame-Options",
+            "value": "ALLOWALL"
+          },
+          {
+            "key": "Content-Security-Policy",
+            "value": "frame-ancestors *"
+          }
+        ]
+      }
+    ],
+    "redirects": [
+      {
+        "source": "/",
+        "destination": "/widget/search",
+        "type": 302
+      }
+    ],
+    "rewrites": [
+      {
+        "source": "/widget/search",
+        "destination": "/widget/search.html"
+      },
+      {
+        "source": "/widget/verify",
+        "destination": "/widget/verify.html"
+      },
+      {
+        "source": "/widget/rsvp",
+        "destination": "/widget/rsvp.html"
+      },
+      {
+        "source": "/widget/success",
+        "destination": "/widget/success.html"
+      },
+      {
+        "source": "/widget/request-review",
+        "destination": "/widget/request-review.html"
+      }
+    ]
+  },
+  "firestore": {
+    "database": "(default)",
+    "location": "nam5",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  }
+}
