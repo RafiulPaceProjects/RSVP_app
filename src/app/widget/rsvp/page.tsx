@@ -2,6 +2,8 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { FirebaseError } from 'firebase/app';
+import Link from 'next/link';
 import { getGuestById } from '@/lib/firebase/guests';
 import { onUserChanged } from '@/lib/firebase/auth';
 import { submitRSVP } from '@/lib/firebase/rsvps';
@@ -33,6 +35,8 @@ function RSVPContent() {
       }
 
       try {
+        // Force a fresh token so Firestore rules see the settled email-link auth state.
+        await user.getIdToken(true);
         const g = await getGuestById(guestId);
         if (!g || g.status !== 'active') {
           setErrorMessage('This invitation could not be found.');
@@ -57,7 +61,13 @@ function RSVPContent() {
 
         setGuest(g);
         setState('ready');
-      } catch {
+      } catch (error) {
+        if (error instanceof FirebaseError && error.code === 'permission-denied') {
+          setErrorMessage('Your verified email does not match the invitation email on file. Go back and request a correction if needed.');
+          setState('error');
+          return;
+        }
+
         setErrorMessage('Failed to load your invitation. Please try again.');
         setState('error');
       }
@@ -84,6 +94,10 @@ function RSVPContent() {
   }
 
   const alreadyRSVPd = guest && guest.rsvpStatus !== 'pending';
+  const canRequestCorrection = Boolean(
+    guestId && errorMessage?.toLowerCase().includes('does not match')
+  );
+  const correctionHref = `/widget/request-review?type=email-change&guestId=${guestId ?? ''}&name=${encodeURIComponent(guest?.fullName ?? '')}`;
 
   return (
     <main className="flex justify-center items-start min-h-[100dvh] bg-surface p-4 pt-12">
@@ -228,6 +242,15 @@ function RSVPContent() {
               <div className="bg-soft-tint rounded-xl p-4 text-center">
                 <p className="text-sm font-body text-on-surface">{errorMessage}</p>
               </div>
+              {canRequestCorrection && (
+                <Link
+                  href={correctionHref}
+                  className="block w-full h-12 rounded-xl font-body font-medium text-sm text-white text-center leading-[3rem]"
+                  style={{ background: 'linear-gradient(10deg, #BC0007, #E2251D)' }}
+                >
+                  Request email correction
+                </Link>
+              )}
               <button
                 onClick={() => router.push('/widget/search')}
                 className="w-full h-12 bg-surface-container-low rounded-xl font-body font-medium text-sm text-on-surface hover:bg-surface-container-highest transition-colors"

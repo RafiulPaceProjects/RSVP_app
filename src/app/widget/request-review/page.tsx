@@ -13,15 +13,38 @@ function RequestReviewContent() {
   const type = (params.get('type') as RequestType) || 'unknown';
   const guestId = params.get('guestId') || '';
   const guestName = params.get('name') || '';
-  const existingEmail = params.get('oldEmail') || '';
 
-  const [fullName, setFullName] = useState('');
+  const [fullName, setFullName] = useState(guestName);
   const [email, setEmail] = useState('');
-  const [oldEmail, setOldEmail] = useState(existingEmail);
   const [formState, setFormState] = useState<FormState>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const isEmailChange = type === 'email-change';
+
+  function getRequestErrorMessage(error: unknown): string {
+    console.error('Request submission failed:', error);
+
+    if (!(error instanceof Error)) {
+      return 'Failed to submit your request. Please try again.';
+    }
+
+    // Special handling for Firebase Permission Denied
+    if (error.message.includes('permission-denied') || error.message.includes('permission denied')) {
+      return 'Permission denied. Please ensure your name matches the invitation and you are not already using this email.';
+    }
+
+    switch (error.message) {
+      case 'MISSING_GUEST_ID':
+        return 'We could not tell which invitation you are trying to update. Go back and start from your invitation.';
+      case 'INVALID_NAME':
+        return 'Enter your full name as it appears on the invitation.';
+      case 'INVALID_EMAIL':
+        return 'Enter a valid email address.';
+      default:
+        // Include partial message for unexpected errors to aid debugging
+        return `Failed to submit: ${error.message.substring(0, 50)}${error.message.length > 50 ? '...' : ''}`;
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -30,13 +53,13 @@ function RequestReviewContent() {
 
     try {
       if (isEmailChange) {
-        await submitEmailChangeRequest(guestId, guestName, oldEmail, email);
+        await submitEmailChangeRequest(guestId, guestName, email);
       } else {
         await submitUnknownSignupRequest(fullName, email);
       }
       setFormState('success');
-    } catch {
-      setErrorMessage('Failed to submit your request. Please try again.');
+    } catch (error) {
+      setErrorMessage(getRequestErrorMessage(error));
       setFormState('error');
     }
   }
@@ -63,7 +86,7 @@ function RequestReviewContent() {
             <p className="font-body text-sm text-on-surface-variant mb-8 leading-relaxed">
               {isEmailChange
                 ? 'Your email correction request has been sent. Our team will review it and update your record.'
-                : 'Your request has been sent for review. Our team will be in touch if your entry is confirmed.'}
+                : 'Your request has been sent for review. If we can confirm your invitation, we will update the guest list.'}
             </p>
 
             <Link
@@ -92,12 +115,12 @@ function RequestReviewContent() {
               </span>
             </div>
             <h1 className="font-display text-2xl font-bold tracking-tight text-on-surface mb-1">
-              {isEmailChange ? 'Correct your email' : 'Request a review'}
+              {isEmailChange ? 'Correction request' : 'Review request'}
             </h1>
-            <p className="font-body text-sm text-on-surface-variant">
+            <p className="font-body text-sm text-on-surface-variant leading-relaxed">
               {isEmailChange
-                ? 'Submit the correct email address and our team will update your record.'
-                : "Fill in your details and we'll review your request and get back to you."}
+                ? `Update the email address for ${guestName}. Our team will verify this against our records.`
+                : "If you didn't find your name, provide your details and we'll review our guest list manually."}
             </p>
           </header>
 
@@ -129,23 +152,6 @@ function RequestReviewContent() {
               </div>
             )}
 
-            {isEmailChange && (
-              <div>
-                <label className="block text-xs text-on-surface-variant font-body mb-1.5">
-                  Email currently on file
-                </label>
-                <input
-                  type="email"
-                  placeholder="wrong@email.com"
-                  value={oldEmail}
-                  onChange={(e) => setOldEmail(e.target.value)}
-                  required
-                  maxLength={254}
-                  className="w-full h-12 bg-surface-container-low rounded-xl px-4 text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-1 focus:ring-primary focus:bg-white transition-colors font-body text-sm"
-                />
-              </div>
-            )}
-
             <div>
               <label className="block text-xs text-on-surface-variant font-body mb-1.5">
                 {isEmailChange ? 'Correct email address' : 'Your email address'}
@@ -163,7 +169,9 @@ function RequestReviewContent() {
 
             {/* Error */}
             {(formState === 'error' || errorMessage) && (
-              <p className="text-xs text-primary font-body">{errorMessage}</p>
+              <div className="bg-soft-tint rounded-xl p-3">
+                <p className="text-xs text-on-surface font-body">{errorMessage}</p>
+              </div>
             )}
 
             <button

@@ -81,7 +81,7 @@ export default function EmailChangeRequestsPage() {
               <div>
                 <p className="font-body font-semibold text-on-surface text-sm">{r.fullName}</p>
                 <p className="font-body text-xs text-on-surface-variant">
-                  <span className="line-through">{r.oldEmail}</span>
+                  <span className="line-through">{r.currentEmail ?? 'Current email unavailable'}</span>
                   {' → '}
                   <span className="text-on-surface font-medium">{r.requestedEmail}</span>
                 </p>

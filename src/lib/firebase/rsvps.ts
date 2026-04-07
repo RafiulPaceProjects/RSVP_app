@@ -5,6 +5,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { db, auth } from './config';
+import { getBrowserTestOverrides } from '@/lib/test-overrides';
 
 /**
  * Submits an RSVP for an authenticated guest.
@@ -16,6 +17,11 @@ export async function submitRSVP(
   fullName: string,
   response: 'yes' | 'no'
 ): Promise<void> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.submitRSVP) {
+    return testOverrides.submitRSVP(guestId, fullName, response);
+  }
+
   const user = auth.currentUser;
   if (!user || !user.email) throw new Error('Not authenticated');
 

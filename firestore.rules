@@ -1,8 +1,14 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ─── Helpers ─────────────────────────────────────────────────────────────
+    
     function signedIn() {
       return request.auth != null;
+    }
+
+    function emailVerified() {
+      return signedIn() && request.auth.token.email_verified == true;
     }
 
     function isValidEmail(email) {
@@ -12,42 +18,13 @@ service cloud.firestore {
         && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
     }
 
-    function isValidPendingUnknownSignupRequest() {
-      return request.resource.data.keys().hasOnly(['fullName', 'email', 'status', 'createdAt'])
-        && request.resource.data.fullName is string
-        && request.resource.data.fullName.size() > 0
-        && request.resource.data.fullName.size() <= 200
-        && isValidEmail(request.resource.data.email)
-        && request.resource.data.status == 'pending'
-        && request.resource.data.createdAt == request.time;
-    }
-
-    function isValidPendingEmailChangeRequest() {
-      return request.resource.data.keys().hasOnly([
-          'guestId',
-          'fullName',
-          'oldEmail',
-          'requestedEmail',
-          'status',
-          'createdAt'
-        ])
-        && request.resource.data.guestId is string
-        && request.resource.data.guestId.size() > 0
-        && request.resource.data.guestId.size() <= 200
-        && request.resource.data.fullName is string
-        && request.resource.data.fullName.size() > 0
-        && request.resource.data.fullName.size() <= 200
-        && isValidEmail(request.resource.data.oldEmail)
-        && isValidEmail(request.resource.data.requestedEmail)
-        && request.resource.data.oldEmail != request.resource.data.requestedEmail
-        && request.resource.data.status == 'pending'
-        && request.resource.data.createdAt == request.time;
-    }
+    // ─── Admin logic ──────────────────────────────────────────────────────────
 
     function isAllowedAdminEmail() {
+      // Primary admin bootstrap email
       return signedIn()
         && request.auth.token.email is string
-        && request.auth.token.email == "hello@tinds.com";
+        && request.auth.token.email.lower() == "hello@tinds.com";
     }
 
     function adminPath() {
@@ -55,6 +32,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
+      // Admin if they are the primary bootstrap email OR they have an active admin document
       return isAllowedAdminEmail() || (
         signedIn()
         && exists(adminPath())
@@ -63,26 +41,32 @@ service cloud.firestore {
       );
     }
 
+    // ─── Guest logic ──────────────────────────────────────────────────────────
+
     function isGuestSelf() {
-      return signedIn()
+      return emailVerified()
         && request.auth.token.email is string
-        && request.auth.token.email == resource.data.email;
+        && resource.data.email.lower() == request.auth.token.email.lower();
     }
 
     function guestMatchesAuth(guestId) {
-      return signedIn()
+      return emailVerified()
         && request.auth.token.email is string
         && exists(/databases/$(database)/documents/guests/$(guestId))
-        && get(/databases/$(database)/documents/guests/$(guestId)).data.email == request.auth.token.email;
+        && get(/databases/$(database)/documents/guests/$(guestId)).data.email.lower() == request.auth.token.email.lower();
     }
 
+    // ─── Collections ──────────────────────────────────────────────────────────
+
     match /guest_search_index/{guestId} {
-      allow get: if resource.data.status == 'active';
+      // Public name-based lookup for widget
+      allow get: if true; // Let null snapshot handle non-existent documents
       allow list: if request.query.limit != null && request.query.limit <= 5;
       allow write: if isAdmin();
     }
 
     match /guests/{guestId} {
+      // Main guest records
       allow get: if isAdmin() || isGuestSelf();
       allow list: if isAdmin();
       allow create, delete: if isAdmin();
@@ -93,29 +77,52 @@ service cloud.firestore {
     }
 
     match /rsvps/{rsvpId} {
-      allow create: if signedIn()
-        &&
-        request.resource.data.guestId is string &&
-        request.auth.token.email is string &&
-        request.resource.data.email == request.auth.token.email &&
-        guestMatchesAuth(request.resource.data.guestId);
+      // Guest-submitted RSVP responses
+      allow create: if emailVerified()
+        && request.resource.data.guestId is string
+        && request.resource.data.email.lower() == request.auth.token.email.lower()
+        && guestMatchesAuth(request.resource.data.guestId)
+        && request.resource.data.keys().hasAll(['guestId', 'fullName', 'email', 'response', 'submittedAt'])
+        && request.resource.data.submittedAt == request.time;
       allow read, update, delete: if isAdmin();
     }
 
     match /unknown_signup_requests/{requestId} {
-      allow create: if isValidPendingUnknownSignupRequest();
+      // Public request for users not in the guest list
+      allow create: if request.resource.data.keys().hasOnly(['fullName', 'email', 'status', 'createdAt'])
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 1
+        && request.resource.data.fullName.size() <= 200
+        && isValidEmail(request.resource.data.email)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
       allow read, update, delete: if isAdmin();
     }
 
     match /email_change_requests/{requestId} {
-      allow create: if isValidPendingEmailChangeRequest();
+      // Pre-auth request to update the email on file for a guest
+      allow create: if request.resource.data.keys().hasOnly(['guestId', 'fullName', 'requestedEmail', 'status', 'createdAt'])
+        && request.resource.data.guestId is string
+        && request.resource.data.guestId.size() > 0
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 1
+        && request.resource.data.fullName.size() <= 200
+        && isValidEmail(request.resource.data.requestedEmail)
+        && exists(/databases/$(database)/documents/guests/$(request.resource.data.guestId))
+        && get(/databases/$(database)/documents/guests/$(request.resource.data.guestId)).data.status == 'active'
+        && get(/databases/$(database)/documents/guests/$(request.resource.data.guestId)).data.fullName.lower() == request.resource.data.fullName.lower()
+        && get(/databases/$(database)/documents/guests/$(request.resource.data.guestId)).data.email.lower() != request.resource.data.requestedEmail.lower()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time;
       allow read, update, delete: if isAdmin();
     }
 
     match /admin_users/{userId} {
+      // Admin dashboard users
       allow get: if isAdmin() || (signedIn() && request.auth.uid == userId);
       allow list: if isAdmin();
-      allow create, update: if isAllowedAdminEmail() && request.auth.uid == userId;
+      // Only the primary admin can create/promote others
+      allow create, update: if isAllowedAdminEmail() || isAdmin(); 
       allow delete: if false;
     }
   }

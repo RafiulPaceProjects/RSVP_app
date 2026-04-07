@@ -12,8 +12,10 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from './config';
 import { getAdminAccess } from './auth';
-import { normalizeName, maskEmail } from './guests';
+import { normalizeName } from './guests';
+import { hashEmailForLookup, maskEmail, normalizeEmail } from './email';
 import type { Guest, RSVP, UnknownSignupRequest, EmailChangeRequest } from '@/types/firebase';
+import { getBrowserTestOverrides } from '@/lib/test-overrides';
 
 type FirestoreTimestampLike = {
   toDate: () => Date;
@@ -30,19 +32,35 @@ export interface DashboardStats {
   pendingEmailChanges: number;
 }
 
+let cachedAdminAccess: { allowed: boolean; timestamp: number } | null = null;
+const CACHE_TTL = 1000 * 60 * 5; // 5 minutes
+
 async function assertAdminFirestoreAccess(): Promise<void> {
   const user = auth.currentUser;
   if (!user) {
     throw new Error('You must be signed in as an admin to use the admin panel.');
   }
 
+  // Simple in-memory cache to reduce redundant getDoc calls within a session
+  if (cachedAdminAccess && (Date.now() - cachedAdminAccess.timestamp < CACHE_TTL) && cachedAdminAccess.allowed) {
+    return;
+  }
+
   const access = await getAdminAccess(user);
   if (!access.allowed) {
+    cachedAdminAccess = { allowed: false, timestamp: Date.now() };
     throw new Error('This account is signed in, but it is not authorized for admin Firestore operations.');
   }
+
+  cachedAdminAccess = { allowed: true, timestamp: Date.now() };
 }
 
 export async function getDashboardStats(): Promise<DashboardStats> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.getDashboardStats) {
+    return testOverrides.getDashboardStats();
+  }
+
   await assertAdminFirestoreAccess();
 
   // Use getCountFromServer for efficient scaling and lower read costs
@@ -78,10 +96,11 @@ export async function listAllGuests(): Promise<Guest[]> {
 
 export async function addGuest(fullName: string, email: string): Promise<string> {
   await assertAdminFirestoreAccess();
-  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedEmail = normalizeEmail(email);
   const trimmedName = fullName.trim();
   const normalizedName = normalizeName(trimmedName);
   const masked = maskEmail(normalizedEmail);
+  const emailHash = await hashEmailForLookup(normalizedEmail);
 
   const batch = writeBatch(db);
   const guestRef = doc(collection(db, 'guests'));
@@ -103,6 +122,7 @@ export async function addGuest(fullName: string, email: string): Promise<string>
     fullName: trimmedName,
     normalizedName,
     maskedEmail: masked,
+    emailHash,
     status: 'active',
   });
 
@@ -143,12 +163,22 @@ export async function listAllRSVPs(): Promise<RSVP[]> {
 // ─── Unknown signup requests ──────────────────────────────────────────────────
 
 export async function listUnknownSignupRequests(): Promise<UnknownSignupRequest[]> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.listUnknownSignupRequests) {
+    return testOverrides.listUnknownSignupRequests();
+  }
+
   await assertAdminFirestoreAccess();
   const snap = await getDocs(query(collection(db, 'unknown_signup_requests'), orderBy('createdAt', 'desc')));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() } as UnknownSignupRequest));
 }
 
 export async function approveUnknownSignup(requestId: string, adminUid: string): Promise<void> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.approveUnknownSignup) {
+    return testOverrides.approveUnknownSignup(requestId, adminUid);
+  }
+
   await assertAdminFirestoreAccess();
   const reqSnap = await getDoc(doc(db, 'unknown_signup_requests', requestId));
   if (!reqSnap.exists()) throw new Error('Request not found');
@@ -156,6 +186,7 @@ export async function approveUnknownSignup(requestId: string, adminUid: string):
   const { fullName, email } = reqSnap.data();
   const normalizedName = normalizeName(fullName);
   const maskedEmail = maskEmail(email);
+  const emailHash = await hashEmailForLookup(email);
 
   const batch = writeBatch(db);
 
@@ -178,6 +209,7 @@ export async function approveUnknownSignup(requestId: string, adminUid: string):
     fullName,
     normalizedName,
     maskedEmail,
+    emailHash,
     status: 'active',
   });
 
@@ -196,6 +228,11 @@ export async function denyRequest(
   requestId: string,
   adminUid: string
 ): Promise<void> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.denyRequest) {
+    return testOverrides.denyRequest(collectionName, requestId, adminUid);
+  }
+
   await assertAdminFirestoreAccess();
   await batchUpdate(requestId, collectionName, {
     status: 'denied',
@@ -214,12 +251,35 @@ async function batchUpdate(id: string, coll: string, data: Record<string, unknow
 // ─── Email change requests ────────────────────────────────────────────────────
 
 export async function listEmailChangeRequests(): Promise<EmailChangeRequest[]> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.listEmailChangeRequests) {
+    return testOverrides.listEmailChangeRequests();
+  }
+
   await assertAdminFirestoreAccess();
   const snap = await getDocs(query(collection(db, 'email_change_requests'), orderBy('createdAt', 'desc')));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() } as EmailChangeRequest));
+  const requests = await Promise.all(
+    snap.docs.map(async (d) => {
+      const request = { id: d.id, ...d.data() } as EmailChangeRequest;
+      const guestSnap = await getDoc(doc(db, 'guests', request.guestId));
+      const currentEmail = guestSnap.exists() ? (guestSnap.data().email as string) : undefined;
+
+      return {
+        ...request,
+        currentEmail,
+      } as EmailChangeRequest;
+    })
+  );
+
+  return requests;
 }
 
 export async function approveEmailChange(requestId: string, adminUid: string): Promise<void> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.approveEmailChange) {
+    return testOverrides.approveEmailChange(requestId, adminUid);
+  }
+
   await assertAdminFirestoreAccess();
   const reqSnap = await getDoc(doc(db, 'email_change_requests', requestId));
   if (!reqSnap.exists()) throw new Error('Request not found');
@@ -229,6 +289,7 @@ export async function approveEmailChange(requestId: string, adminUid: string): P
   if (!guestSnap.exists()) throw new Error('Guest not found');
   
   const maskedEmail = maskEmail(requestedEmail);
+  const emailHash = await hashEmailForLookup(requestedEmail);
 
   const batch = writeBatch(db);
 
@@ -242,6 +303,7 @@ export async function approveEmailChange(requestId: string, adminUid: string): P
   // 2. Update search index
   batch.update(doc(db, 'guest_search_index', guestId), {
     maskedEmail,
+    emailHash,
   });
 
   // 3. Update request status
@@ -272,9 +334,18 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export async function importGuests(rows: ImportRow[]): Promise<ImportResult> {
   await assertAdminFirestoreAccess();
 
-  // Fetch existing active emails to prevent duplicates efficiently
-  const existingSnap = await getDocs(query(collection(db, 'guests'), where('status', '==', 'active')));
-  const existingEmails = new Set(existingSnap.docs.map((d) => (d.data().email as string).toLowerCase()));
+  // Optimization: Only check emails that are actually in the import list
+  const rowsToProcess = rows.filter(r => r.email && EMAIL_RE.test(r.email.trim()));
+  const importedEmails = rowsToProcess.map(r => r.email.trim().toLowerCase());
+  
+  // Collect existing emails in chunks to stay under the 30-item limit for 'in' queries
+  const existingEmails = new Set<string>();
+  for (let i = 0; i < importedEmails.length; i += 30) {
+    const subset = importedEmails.slice(i, i + 30);
+    const q = query(collection(db, 'guests'), where('email', 'in', subset), where('status', '==', 'active'));
+    const snap = await getDocs(q);
+    snap.docs.forEach(d => existingEmails.add((d.data().email as string).toLowerCase()));
+  }
 
   let created = 0;
   let skipped = 0;
@@ -311,6 +382,7 @@ export async function importGuests(rows: ImportRow[]): Promise<ImportResult> {
       const guestRef = doc(collection(db, 'guests'));
       const normalizedName = normalizeName(name);
       const masked = maskEmail(email);
+      const emailHash = await hashEmailForLookup(email);
 
       batch.set(guestRef, {
         fullName: name,
@@ -327,6 +399,7 @@ export async function importGuests(rows: ImportRow[]): Promise<ImportResult> {
         fullName: name,
         normalizedName,
         maskedEmail: masked,
+        emailHash,
         status: 'active',
       });
 

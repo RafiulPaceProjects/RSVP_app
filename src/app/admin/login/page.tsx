@@ -8,11 +8,12 @@ import {
   signInWithEmailLink,
   type AuthError,
 } from 'firebase/auth';
-import { auth } from '@/lib/firebase/config';
-import { ensureAdminUserRecord, getAdminAccess, getAppUrl, normalizeEmail } from '@/lib/firebase/auth';
+import { auth, ADMIN_CONFIG } from '@/lib/firebase/config';
+import { getAdminAccess, getAppUrl } from '@/lib/firebase/auth';
+import { normalizeEmail } from '@/lib/firebase/email';
 
 const EMAIL_KEY = 'tindz_adminEmailForSignIn';
-const WIDGET_ADMIN_EMAIL = 'hello@tinds.com';
+const WIDGET_ADMIN_EMAIL = ADMIN_CONFIG.primaryEmail;
 type AdminLoginState =
   | 'idle'
   | 'sending'
@@ -43,7 +44,7 @@ function AdminLoginContent() {
     try {
       const result = await signInWithEmailLink(auth, submittedEmail, window.location.href);
       localStorage.removeItem(EMAIL_KEY);
-      await ensureAdminUserRecord(result.user);
+      // Removed: ensureAdminUserRecord(result.user). This should be done via bootstrap or manual admin action.
 
       const access = await getAdminAccess(result.user);
       if (!access.allowed) {
@@ -98,8 +99,8 @@ function AdminLoginContent() {
     e.preventDefault();
     if (!effectiveEmail.trim()) return;
     const normalizedEmail = normalizeEmail(effectiveEmail);
-    if (widgetEntry && normalizedEmail !== WIDGET_ADMIN_EMAIL) {
-      setErrorMsg('Widget admin access is restricted to hello@tinds.com.');
+    if (widgetEntry && normalizedEmail !== normalizeEmail(WIDGET_ADMIN_EMAIL)) {
+      setErrorMsg(`Widget admin access is restricted to ${WIDGET_ADMIN_EMAIL}.`);
       setState('error');
       return;
     }
@@ -126,8 +127,8 @@ function AdminLoginContent() {
     if (!submittedEmail.trim()) return;
 
     const normalizedEmail = normalizeEmail(submittedEmail);
-    if (widgetEntry && normalizedEmail !== WIDGET_ADMIN_EMAIL) {
-      setErrorMsg('Widget admin access is restricted to hello@tinds.com.');
+    if (widgetEntry && normalizedEmail !== normalizeEmail(WIDGET_ADMIN_EMAIL)) {
+      setErrorMsg(`Widget admin access is restricted to ${WIDGET_ADMIN_EMAIL}.`);
       setState('error');
       return;
     }
@@ -158,8 +159,8 @@ function AdminLoginContent() {
             <>
               <p className="font-body text-sm text-on-surface-variant mb-8">
                 {widgetEntry
-                  ? 'Widget admin access is restricted to hello@tinds.com.'
-                  : 'Enter your admin email to receive a sign-in link.'}
+                  ? `Widget admin access is restricted to ${WIDGET_ADMIN_EMAIL}. This is usually for wedding organizers only.`
+                  : 'Enter your admin email address. We\’ll send a secure sign-in link directly to your inbox.'}
               </p>
               <form onSubmit={handleSend} className="space-y-3 text-left">
                 <input

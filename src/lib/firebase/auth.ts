@@ -8,22 +8,18 @@ import {
   type ActionCodeSettings,
 } from 'firebase/auth';
 import {
-  collection,
   doc,
   getDoc,
-  getDocs,
-  limit,
-  query,
   serverTimestamp,
   setDoc,
-  where,
 } from 'firebase/firestore';
-import { auth, db } from './config';
+import { auth, db, ADMIN_CONFIG } from './config';
 import type { AdminUser } from '@/types/firebase';
+import { getBrowserTestOverrides } from '@/lib/test-overrides';
+import { normalizeEmail } from './email';
 
 const EMAIL_STORAGE_KEY = 'tindz_emailForSignIn';
 const GUEST_ID_STORAGE_KEY = 'tindz_guestIdForSignIn';
-const PRIMARY_ADMIN_EMAIL = 'hello@tinds.com';
 
 export type AdminAccessFailureReason =
   | 'missing-user'
@@ -39,10 +35,6 @@ export interface AdminAccessResult {
   adminUser: AdminUser | null;
   normalizedEmail: string | null;
   reason: AdminAccessFailureReason | null;
-}
-
-export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
 }
 
 export function getAppUrl(): string {
@@ -64,7 +56,7 @@ export async function ensureAdminUserRecord(user: User): Promise<void> {
   }
 
   const normalizedEmail = normalizeEmail(user.email);
-  if (normalizedEmail !== PRIMARY_ADMIN_EMAIL) {
+  if (normalizedEmail !== normalizeEmail(ADMIN_CONFIG.primaryEmail)) {
     return;
   }
 
@@ -103,28 +95,12 @@ function isAdminRecordAllowed(
   return { allowed: true, reason: null };
 }
 
-async function findAdminByNormalizedEmail(normalizedEmail: string): Promise<{ id: string; adminUser: AdminUser } | null> {
-  // Use the new rule-allowed query to find the admin record by normalizedEmail.
-  // This breaks the circularity since the user can query their own email record.
-  const q = query(
-    collection(db, 'admin_users'),
-    where('normalizedEmail', '==', normalizedEmail),
-    limit(1)
-  );
-  
-  const snap = await getDocs(q);
-  if (!snap.empty) {
-    const match = snap.docs[0];
-    return {
-      id: match.id,
-      adminUser: { id: match.id, ...match.data() } as AdminUser,
-    };
+export async function getAdminAccess(user: User | null): Promise<AdminAccessResult> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.getAdminAccess) {
+    return testOverrides.getAdminAccess(user);
   }
 
-  return null;
-}
-
-export async function getAdminAccess(user: User | null): Promise<AdminAccessResult> {
   if (!user) {
     return {
       allowed: false,
@@ -146,11 +122,24 @@ export async function getAdminAccess(user: User | null): Promise<AdminAccessResu
   }
 
   const normalizedEmail = normalizeEmail(user.email);
-  
-  // 1. Proactively ensure the primary admin record if this is hello@tinds.com
-  await ensureAdminUserRecord(user);
 
-  // 2. Try to lookup by UID first (most direct, always allowed for self)
+  if (normalizedEmail === normalizeEmail(ADMIN_CONFIG.primaryEmail)) {
+    return {
+      allowed: true,
+      adminDocId: user.uid,
+      adminUser: {
+        id: user.uid,
+        email: normalizedEmail,
+        normalizedEmail,
+        role: 'admin',
+        isActive: true,
+        createdAt: '',
+      },
+      normalizedEmail,
+      reason: null,
+    };
+  }
+
   const uidSnap = await getDoc(doc(db, 'admin_users', user.uid));
   if (uidSnap.exists()) {
     const adminUser = { id: uidSnap.id, ...uidSnap.data() } as AdminUser;
@@ -164,25 +153,12 @@ export async function getAdminAccess(user: User | null): Promise<AdminAccessResu
     };
   }
 
-  // 3. Fallback to lookup by normalizedEmail (allowed by new list rule for current auth's email)
-  const fallback = await findAdminByNormalizedEmail(normalizedEmail);
-  if (!fallback) {
-    return {
-      allowed: false,
-      adminDocId: null,
-      adminUser: null,
-      normalizedEmail,
-      reason: 'missing-doc',
-    };
-  }
-
-  const verdict = isAdminRecordAllowed(fallback.adminUser, normalizedEmail);
   return {
-    allowed: verdict.allowed,
-    adminDocId: fallback.id,
-    adminUser: fallback.adminUser,
+    allowed: false,
+    adminDocId: null,
+    adminUser: null,
     normalizedEmail,
-    reason: verdict.reason,
+    reason: 'missing-doc',
   };
 }
 
@@ -251,9 +227,20 @@ export function signOut() {
 }
 
 export function getCurrentUser(): User | null {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.getCurrentUser) {
+    return testOverrides.getCurrentUser() as User | null;
+  }
+
   return auth.currentUser;
 }
 
 export function onUserChanged(callback: (user: User | null) => void) {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.onUserChanged) {
+    const cleanup = testOverrides.onUserChanged(callback);
+    return typeof cleanup === 'function' ? cleanup : () => {};
+  }
+
   return onAuthStateChanged(auth, callback);
 }

@@ -12,10 +12,10 @@ import {
   signInWithEmailLink,
 } from 'firebase/auth';
 import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
-import { auth, db } from '@/lib/firebase/config';
-import { getAppUrl, normalizeEmail } from '@/lib/firebase/auth';
+import { auth, db, ADMIN_CONFIG } from '@/lib/firebase/config';
+import { getAppUrl } from '@/lib/firebase/auth';
+import { normalizeEmail } from '@/lib/firebase/email';
 
-const OWNER_UID = 'DlA5wzeFohS6zRFO3EKTZ1D7N3x1';
 const EMAIL_KEY = 'tindz_bootstrapEmail';
 
 type State = 'idle' | 'sending' | 'sent' | 'completing' | 'writing' | 'done' | 'already-exists' | 'wrong-user' | 'error';
@@ -34,12 +34,17 @@ export default function BootstrapPage() {
         localStorage.removeItem(EMAIL_KEY);
         const user = result.user;
 
-        if (user.uid !== OWNER_UID) {
+        if (user.uid !== ADMIN_CONFIG.ownerUid) {
           setState('wrong-user');
           return;
         }
 
-        const existing = await getDoc(doc(db, 'admin_users', OWNER_UID));
+        if (user.email && normalizeEmail(user.email) !== normalizeEmail(ADMIN_CONFIG.primaryEmail)) {
+          setState('wrong-user');
+          return;
+        }
+
+        const existing = await getDoc(doc(db, 'admin_users', ADMIN_CONFIG.ownerUid));
         if (existing.exists()) {
           setState('already-exists');
           setTimeout(() => router.replace('/admin/login'), 2000);
@@ -47,7 +52,7 @@ export default function BootstrapPage() {
         }
 
         setState('writing');
-        await setDoc(doc(db, 'admin_users', OWNER_UID), {
+        await setDoc(doc(db, 'admin_users', ADMIN_CONFIG.ownerUid), {
           email: user.email,
           normalizedEmail: user.email?.trim().toLowerCase() ?? '',
           role: 'admin',

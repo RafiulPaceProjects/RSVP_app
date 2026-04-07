@@ -37,7 +37,8 @@ export interface EmailChangeRequest {
   id: string;
   guestId: string;
   fullName: string;
-  oldEmail: string;
+  oldEmail?: string;
+  currentEmail?: string;
   requestedEmail: string;
   status: 'pending' | 'approved' | 'denied';
   createdAt: string;

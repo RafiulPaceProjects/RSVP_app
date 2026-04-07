@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import { db } from './config';
 import type { Guest } from '@/types/firebase';
+import { getBrowserTestOverrides } from '@/lib/test-overrides';
 
 export interface PublicGuestSummary {
   id: string;
@@ -16,16 +17,12 @@ export interface PublicGuestSummary {
   maskedEmail: string;
 }
 
-export function normalizeName(name: string): string {
-  return name.toLowerCase().trim().replace(/\s+/g, ' ');
+export interface GuestVerificationSummary extends PublicGuestSummary {
+  emailHash: string | null;
 }
 
-export function maskEmail(email: string): string {
-  const atIndex = email.indexOf('@');
-  if (atIndex <= 0) return '***@***';
-  const local = email.slice(0, atIndex);
-  const domain = email.slice(atIndex + 1);
-  return `${local[0]}***@${domain}`;
+export function normalizeName(name: string): string {
+  return name.toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
 /**
@@ -59,6 +56,11 @@ export async function searchGuests(
 }
 
 export async function getPublicGuestById(id: string): Promise<PublicGuestSummary | null> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.getPublicGuestById) {
+    return testOverrides.getPublicGuestById(id);
+  }
+
   const snap = await getDoc(doc(db, 'guest_search_index', id));
   if (!snap.exists()) return null;
 
@@ -72,11 +74,38 @@ export async function getPublicGuestById(id: string): Promise<PublicGuestSummary
   };
 }
 
+export async function getGuestVerificationSummary(
+  id: string
+): Promise<GuestVerificationSummary | null> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.getGuestVerificationSummary) {
+    return testOverrides.getGuestVerificationSummary(id);
+  }
+
+  const snap = await getDoc(doc(db, 'guest_search_index', id));
+  if (!snap.exists()) return null;
+
+  const data = snap.data();
+  if (data.status !== 'active') return null;
+
+  return {
+    id: snap.id,
+    fullName: data.fullName as string,
+    maskedEmail: data.maskedEmail as string,
+    emailHash: typeof data.emailHash === 'string' ? data.emailHash : null,
+  };
+}
+
 /**
  * Fetches a single guest by document ID.
  * Restricted by Firestore rules to admins or the authenticated guest.
  */
 export async function getGuestById(id: string): Promise<Guest | null> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.getGuestById) {
+    return testOverrides.getGuestById(id);
+  }
+
   const snap = await getDoc(doc(db, 'guests', id));
   if (!snap.exists()) return null;
   return { id: snap.id, ...snap.data() } as Guest;

@@ -18,4 +18,9 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const auth = getAuth(app);
 
-export { app, db, auth };
+const ADMIN_CONFIG = {
+  primaryEmail: process.env.NEXT_PUBLIC_ADMIN_EMAIL || 'hello@tinds.com',
+  ownerUid: process.env.NEXT_PUBLIC_OWNER_UID || 'DlA5wzeFohS6zRFO3EKTZ1D7N3x1',
+};
+
+export { app, db, auth, ADMIN_CONFIG };

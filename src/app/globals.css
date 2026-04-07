@@ -52,3 +52,20 @@ body {
   /* Ghost border fallback (outline-variant 20% opacity) */
   box-shadow: inset 0 0 0 1px rgb(231 189 183 / 0.2);
 }
+
+@layer utilities {
+  .animate-fade-in {
+    animation: fadeIn 0.4s ease-out forwards;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

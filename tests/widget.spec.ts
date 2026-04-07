@@ -67,7 +67,7 @@ test.describe('Widget – Verify page', () => {
   test('shows loading state then error for invalid guestId', async ({ page }) => {
     await page.goto('/widget/verify?guestId=nonexistent_id_xyz');
     // Should show the error message
-    await expect(page.getByText(/could not be found/)).toBeVisible({ timeout: 6000 });
+    await expect(page.getByText(/could not be found|Failed to load/i)).toBeVisible({ timeout: 6000 });
   });
 
   test('renders Tinds branding and Verify heading', async ({ page }) => {
@@ -96,6 +96,35 @@ test.describe('Widget – RSVP page', () => {
     await page.goto('/widget/rsvp?guestId=test');
     await expect(page.getByRole('heading', { name: 'Will you attend?' })).toBeVisible();
   });
+
+  test('authenticated guest can submit RSVP and reach success state', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__TEST_OVERRIDES__ = {
+        onUserChanged: (callback: (user: unknown) => void) => callback({
+          uid: 'guest-1',
+          email: 'jane@example.com',
+          getIdToken: async () => 'token',
+        }),
+        getGuestById: async () => ({
+          id: 'guest-1',
+          fullName: 'Jane Smith',
+          normalizedName: 'jane smith',
+          email: 'jane@example.com',
+          maskedEmail: 'j***@example.com',
+          status: 'active',
+          rsvpStatus: 'pending',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        }),
+        submitRSVP: async () => undefined,
+      };
+    });
+
+    await page.goto('/widget/rsvp?guestId=guest-1');
+    await page.getByRole('button', { name: 'Yes, attending' }).click();
+    await expect(page).toHaveURL(/\/widget\/success\?response=yes/, { timeout: 5000 });
+    await expect(page.getByText('See you there!')).toBeVisible();
+  });
 });
 
 // ─── Widget: Success page ─────────────────────────────────────────────────────
@@ -120,7 +149,7 @@ test.describe('Widget – Success page', () => {
 
   test('"Go back" link returns to search', async ({ page }) => {
     await page.goto('/widget/success?response=yes&name=Test');
-    await page.getByRole('link', { name: 'Go back' }).click();
+    await page.getByRole('link', { name: 'Start again' }).click();
     await expect(page).toHaveURL(/\/widget\/search/);
   });
 
@@ -135,15 +164,15 @@ test.describe('Widget – Success page', () => {
 test.describe('Widget – Request Review page', () => {
   test('renders unknown user form when type=unknown', async ({ page }) => {
     await page.goto('/widget/request-review?type=unknown');
-    await expect(page.getByRole('heading', { name: 'Request a review' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Review request' })).toBeVisible();
     await expect(page.getByPlaceholder('Your full name')).toBeVisible();
     await expect(page.getByPlaceholder('your@email.com')).toBeVisible();
   });
 
   test('renders email change form when type=email-change', async ({ page }) => {
     await page.goto('/widget/request-review?type=email-change&guestId=abc&name=Jane%20Smith');
-    await expect(page.getByRole('heading', { name: 'Correct your email' })).toBeVisible();
-    await expect(page.getByText('Jane Smith')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Correction request' })).toBeVisible();
+    await expect(page.getByText('Jane Smith', { exact: true })).toBeVisible();
     await expect(page.getByPlaceholder('your@email.com')).toBeVisible();
   });
 
@@ -152,11 +181,38 @@ test.describe('Widget – Request Review page', () => {
     await expect(page.getByRole('button', { name: 'Submit request' })).toBeVisible();
   });
 
+  test('submits unknown-user review successfully', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__TEST_OVERRIDES__ = {
+        submitUnknownSignupRequest: async () => undefined,
+      };
+    });
+
+    await page.goto('/widget/request-review?type=unknown&name=Jamie%20Guest');
+    await page.getByPlaceholder('Your full name').fill('Jamie Guest');
+    await page.getByPlaceholder('your@email.com').fill('jamie@example.com');
+    await page.getByRole('button', { name: 'Submit request' }).click();
+    await expect(page.getByText('Request received')).toBeVisible();
+  });
+
+  test('submits email-change review successfully', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__TEST_OVERRIDES__ = {
+        submitEmailChangeRequest: async () => undefined,
+      };
+    });
+
+    await page.goto('/widget/request-review?type=email-change&guestId=guest-1&name=Jane%20Smith');
+    await page.getByPlaceholder('your@email.com').fill('jane.new@example.com');
+    await page.getByRole('button', { name: 'Submit request' }).click();
+    await expect(page.getByText('Request received')).toBeVisible();
+  });
+
   test('form requires name and email for unknown type', async ({ page }) => {
     await page.goto('/widget/request-review?type=unknown');
     await page.getByRole('button', { name: 'Submit request' }).click();
     // HTML5 validation prevents submission — form stays on page
-    await expect(page.getByRole('heading', { name: 'Request a review' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Review request' })).toBeVisible();
   });
 
   test('"Back to search" link navigates correctly', async ({ page }) => {

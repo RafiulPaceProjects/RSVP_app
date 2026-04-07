@@ -57,12 +57,12 @@ function SuccessContent() {
 
           {/* Footer note */}
           <p className="font-body text-xs text-on-surface-variant">
-            Need to change your response?{' '}
+            Need to change your response or review another invitation?{' '}
             <Link
               href="/widget/search"
               className="text-primary hover:text-primary-hover transition-colors font-medium"
             >
-              Go back
+              Start again
             </Link>
           </p>
         </div>

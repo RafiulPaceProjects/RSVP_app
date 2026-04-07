@@ -1,14 +1,24 @@
 'use client';
 
-import { useEffect, useState, Suspense } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { FirebaseError } from 'firebase/app';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { getPublicGuestById, type PublicGuestSummary } from '@/lib/firebase/guests';
 import {
-  isVerificationLink,
-  sendVerificationEmail,
+  getGuestVerificationSummary,
+  type GuestVerificationSummary,
+} from '@/lib/firebase/guests';
+import {
   completeEmailVerification,
   completeEmailVerificationWithEmail,
+  isVerificationLink,
+  sendVerificationEmail,
 } from '@/lib/firebase/auth';
+import {
+  hashEmailForLookup,
+  matchesMaskedEmailPattern,
+  normalizeEmail,
+} from '@/lib/firebase/email';
 
 type VerifyState =
   | 'loading'
@@ -21,24 +31,24 @@ type VerifyState =
 
 function StepIndicator() {
   return (
-    <div className="flex items-center gap-2 mb-6">
+    <div className="mb-6 flex items-center gap-2">
       <div className="flex items-center gap-1.5">
-        <div className="w-5 h-5 rounded-full bg-surface-container-highest flex items-center justify-center">
-          <span className="text-on-surface-variant text-[10px] font-bold">1</span>
+        <div className="flex h-5 w-5 items-center justify-center rounded-full bg-surface-container-highest">
+          <span className="text-[10px] font-bold text-on-surface-variant">1</span>
         </div>
         <span className="text-xs font-body text-on-surface-variant">Find</span>
       </div>
-      <div className="flex-1 h-px bg-surface-container-highest" />
+      <div className="h-px flex-1 bg-surface-container-highest" />
       <div className="flex items-center gap-1.5">
-        <div className="w-5 h-5 rounded-full bg-primary flex items-center justify-center">
-          <span className="text-white text-[10px] font-bold">2</span>
+        <div className="flex h-5 w-5 items-center justify-center rounded-full bg-primary">
+          <span className="text-[10px] font-bold text-white">2</span>
         </div>
         <span className="text-xs font-body font-medium text-on-surface">Verify</span>
       </div>
-      <div className="flex-1 h-px bg-surface-container-highest" />
+      <div className="h-px flex-1 bg-surface-container-highest" />
       <div className="flex items-center gap-1.5">
-        <div className="w-5 h-5 rounded-full bg-surface-container-highest flex items-center justify-center">
-          <span className="text-on-surface-variant text-[10px] font-bold">3</span>
+        <div className="flex h-5 w-5 items-center justify-center rounded-full bg-surface-container-highest">
+          <span className="text-[10px] font-bold text-on-surface-variant">3</span>
         </div>
         <span className="text-xs font-body text-on-surface-variant">RSVP</span>
       </div>
@@ -52,51 +62,125 @@ function VerifyContent() {
   const guestId = params.get('guestId');
 
   const [state, setState] = useState<VerifyState>('loading');
-  const [guest, setGuest] = useState<PublicGuestSummary | null>(null);
+  const [guest, setGuest] = useState<GuestVerificationSummary | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [manualEmail, setManualEmail] = useState('');
   const [verificationEmail, setVerificationEmail] = useState('');
+  const [sentToEmail, setSentToEmail] = useState('');
+
+  const normalizedVerificationEmail = normalizeEmail(verificationEmail);
+  const correctionHref = `/widget/request-review?type=email-change&guestId=${guestId ?? ''}&name=${encodeURIComponent(guest?.fullName ?? '')}`;
+
+  function resetToIdle() {
+    setState('idle');
+    setErrorMessage(null);
+    setManualEmail('');
+  }
+
+  function handleRetry() {
+    if (guest) {
+      resetToIdle();
+      return;
+    }
+
+    router.push('/widget/search');
+  }
+
+  async function fetchGuestSummary(id: string) {
+    const summary = await getGuestVerificationSummary(id);
+    if (!summary) {
+      throw new Error('GUEST_NOT_FOUND');
+    }
+
+    setGuest(summary);
+    return summary;
+  }
+
+  async function validateInvitationEmail(email: string) {
+    if (!guest) {
+      setErrorMessage('We could not load your invitation. Please go back and try again.');
+      setState('error');
+      return false;
+    }
+
+    const normalizedEmail = normalizeEmail(email);
+    if (!normalizedEmail) {
+      setErrorMessage('Enter the invitation email address to continue.');
+      return false;
+    }
+
+    if (guest.emailHash) {
+      const submittedHash = await hashEmailForLookup(normalizedEmail);
+      if (submittedHash === guest.emailHash) {
+        return true;
+      }
+
+      setErrorMessage('That email does not match the invitation email on file. Request a correction if the invitation email is wrong.');
+      return false;
+    }
+
+    if (matchesMaskedEmailPattern(normalizedEmail, guest.maskedEmail)) {
+      return true;
+    }
+
+    setErrorMessage(`Enter the invitation email address that matches ${guest.maskedEmail}, or request a correction if it is wrong.`);
+    return false;
+  }
 
   useEffect(() => {
     async function completeVerificationFromLink() {
       setState('completing');
+
       try {
         await completeEmailVerification(window.location.href);
         const id = guestId || new URLSearchParams(window.location.search).get('guestId');
         router.replace(`/widget/rsvp?guestId=${id}`);
-      } catch (err) {
-        if (err instanceof Error && err.message === 'EMAIL_NOT_FOUND') {
+      } catch (error) {
+        if (error instanceof Error && error.message === 'EMAIL_NOT_FOUND') {
+          if (guestId) {
+            try {
+              await fetchGuestSummary(guestId);
+            } catch {
+              // Keep going; the manual fallback still renders.
+            }
+          }
           setState('email_not_found');
           return;
         }
-        setErrorMessage('Verification failed. The link may have expired.');
+
+        if (
+          error instanceof FirebaseError &&
+          (error.code === 'auth/expired-action-code' || error.code === 'auth/invalid-action-code')
+        ) {
+          setErrorMessage('That sign-in link is no longer valid. Request a fresh email to continue.');
+          setState('error');
+          return;
+        }
+
+        setErrorMessage('Verification failed. Request a fresh email and try again.');
         setState('error');
       }
     }
 
     async function loadGuestSummary(id: string) {
       try {
-        const g = await getPublicGuestById(id);
-        if (!g) {
-          setErrorMessage('This invitation could not be found.');
-          setState('error');
-          return;
-        }
-        setGuest(g);
+        await fetchGuestSummary(id);
         setState('idle');
-      } catch {
-        setErrorMessage('Failed to load your invitation. Please try again.');
+      } catch (error) {
+        if (error instanceof Error && error.message === 'GUEST_NOT_FOUND') {
+          setErrorMessage('This invitation could not be found.');
+        } else {
+          setErrorMessage('Failed to load your invitation. Please try again.');
+        }
         setState('error');
       }
     }
 
-    // Check if this page load is a return from the email link
-    if (typeof window !== 'undefined' && isVerificationLink(window.location.href)) {
+    if (isVerificationLink(window.location.href)) {
       void completeVerificationFromLink();
       return;
     }
 
-    // Normal load — fetch the guest
     if (!guestId) {
       router.replace('/widget/search');
       return;
@@ -107,10 +191,16 @@ function VerifyContent() {
 
   async function handleSend() {
     if (!guest || !guestId || !verificationEmail.trim()) return;
-    setState('sending');
     setErrorMessage(null);
+
+    if (!(await validateInvitationEmail(verificationEmail))) {
+      return;
+    }
+
+    setState('sending');
     try {
-      await sendVerificationEmail(verificationEmail.trim().toLowerCase(), guestId);
+      await sendVerificationEmail(normalizedVerificationEmail, guestId);
+      setSentToEmail(normalizedVerificationEmail);
       setState('sent');
     } catch {
       setErrorMessage('Failed to send the verification email. Please try again.');
@@ -120,9 +210,17 @@ function VerifyContent() {
 
   async function handleResend() {
     if (!guest || !guestId || !verificationEmail.trim()) return;
+    setErrorMessage(null);
+
+    if (!(await validateInvitationEmail(verificationEmail))) {
+      setState('idle');
+      return;
+    }
+
     setState('sending');
     try {
-      await sendVerificationEmail(verificationEmail.trim().toLowerCase(), guestId);
+      await sendVerificationEmail(normalizedVerificationEmail, guestId);
+      setSentToEmail(normalizedVerificationEmail);
       setState('sent');
     } catch {
       setErrorMessage('Failed to resend the email. Please try again.');
@@ -133,9 +231,16 @@ function VerifyContent() {
   async function handleManualEmailSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!manualEmail.trim()) return;
+
+    setErrorMessage(null);
+    if (!(await validateInvitationEmail(manualEmail))) {
+      setState('email_not_found');
+      return;
+    }
+
     setState('completing');
     try {
-      await completeEmailVerificationWithEmail(manualEmail.trim(), window.location.href);
+      await completeEmailVerificationWithEmail(normalizeEmail(manualEmail), window.location.href);
       router.replace(`/widget/rsvp?guestId=${guestId}`);
     } catch {
       setErrorMessage('That email didn\'t match. Please use the same email you received the link on.');
@@ -144,43 +249,39 @@ function VerifyContent() {
   }
 
   return (
-    <main className="flex justify-center items-start min-h-[100dvh] bg-surface p-4 pt-12">
+    <main className="flex min-h-[100dvh] items-start justify-center bg-surface p-4 pt-12">
       <div className="w-full max-w-[440px]">
-        <div className="bg-surface-container-lowest shadow-ambient rounded-2xl p-8">
-
-          {/* Header */}
+        <div className="rounded-2xl bg-surface-container-lowest p-8 shadow-ambient">
           <header className="mb-8">
-            <div className="flex items-center gap-2 mb-3">
-              <div className="w-2 h-2 rounded-full bg-primary" />
-              <span className="font-display text-xs font-semibold tracking-widest uppercase text-primary">
+            <div className="mb-3 flex items-center gap-2">
+              <div className="h-2 w-2 rounded-full bg-primary" />
+              <span className="font-display text-xs font-semibold uppercase tracking-widest text-primary">
                 Tinds
               </span>
             </div>
-            <h1 className="font-display text-2xl font-bold tracking-tight text-on-surface mb-1">
+            <h1 className="mb-1 font-display text-2xl font-bold tracking-tight text-on-surface">
               Verify your email
             </h1>
           </header>
 
           <StepIndicator />
 
-          {/* ── Loading ── */}
           {state === 'loading' && (
             <div className="flex justify-center py-8">
-              <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
             </div>
           )}
 
-          {/* ── Idle: show guest card + send button ── */}
           {state === 'idle' && guest && (
             <div className="space-y-5">
-              <div className="bg-surface-container-low rounded-xl p-4">
-              <p className="text-xs text-on-surface-variant font-body mb-1">Your invitation</p>
+              <div className="rounded-xl bg-surface-container-low p-4">
+                <p className="mb-1 text-xs font-body text-on-surface-variant">Your invitation</p>
                 <p className="font-body font-semibold text-on-surface">{guest.fullName}</p>
-                <p className="font-body text-sm text-on-surface-variant">{guest.maskedEmail}</p>
+                <p className="text-sm font-body text-on-surface-variant">{guest.maskedEmail}</p>
               </div>
 
-              <p className="text-sm text-on-surface-variant font-body">
-                Enter the email address that should receive your sign-in link. It must match the invitation on file.
+              <p className="text-sm font-body text-on-surface-variant">
+                Enter the invitation email address that matches <span className="font-medium text-on-surface">{guest.maskedEmail}</span>. We will only send the sign-in link if it matches our record.
               </p>
 
               <input
@@ -189,81 +290,89 @@ function VerifyContent() {
                 value={verificationEmail}
                 onChange={(e) => setVerificationEmail(e.target.value)}
                 required
-                className="w-full h-12 bg-surface-container-low rounded-xl px-4 text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-1 focus:ring-primary focus:bg-white transition-colors font-body text-sm"
+                className="h-12 w-full rounded-xl bg-surface-container-low px-4 text-sm font-body text-on-surface transition-colors placeholder:text-on-surface-variant focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary"
               />
 
               <button
                 onClick={handleSend}
-                disabled={!verificationEmail.trim()}
-                className="w-full h-12 rounded-xl font-body font-semibold text-sm text-white transition-opacity disabled:opacity-60"
+                disabled={!normalizedVerificationEmail}
+                className="h-12 w-full rounded-xl font-body text-sm font-semibold text-white transition-opacity disabled:opacity-60"
                 style={{ background: 'linear-gradient(10deg, #BC0007, #E2251D)' }}
               >
                 Send verification email
               </button>
 
-              <p className="text-center text-xs text-on-surface-variant font-body">
+              {errorMessage && (
+                <div className="rounded-xl bg-soft-tint p-3">
+                  <p className="text-xs font-body text-on-surface">{errorMessage}</p>
+                </div>
+              )}
+
+              <p className="text-center text-xs font-body text-on-surface-variant">
                 Wrong email?{' '}
-                <a
-                  href={`/widget/request-review?type=email-change&guestId=${guestId}&name=${encodeURIComponent(guest.fullName)}&oldEmail=${encodeURIComponent(verificationEmail.trim())}`}
-                  className="text-primary hover:text-primary-hover transition-colors font-medium"
+                <Link
+                  href={correctionHref}
+                  className="font-medium text-primary transition-colors hover:text-primary-hover"
                 >
                   Request a correction
-                </a>
+                </Link>
               </p>
             </div>
           )}
 
-          {/* ── Sending ── */}
           {state === 'sending' && (
-            <div className="flex flex-col items-center py-8 gap-3">
-              <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-              <p className="text-sm text-on-surface-variant font-body">Sending email…</p>
+            <div className="flex flex-col items-center gap-3 py-8">
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+              <p className="text-sm font-body text-on-surface-variant">Sending email…</p>
             </div>
           )}
 
-          {/* ── Sent: waiting for user to click link ── */}
           {state === 'sent' && guest && (
             <div className="space-y-5">
-              <div className="bg-soft-tint rounded-xl p-5 text-center">
-                <div className="text-2xl mb-2">📬</div>
-                <p className="font-body font-semibold text-on-surface mb-1">Check your inbox</p>
-                <p className="font-body text-sm text-on-surface-variant">
-                  We sent a sign-in link to{' '}
-                  <span className="font-medium text-on-surface">{guest.maskedEmail}</span>
+              <div className="rounded-xl bg-soft-tint p-5 text-center">
+                <div className="mb-2 text-2xl">📬</div>
+                <p className="mb-1 font-body font-semibold text-on-surface">Check your inbox</p>
+                <p className="text-sm font-body text-on-surface-variant">
+                  We sent a sign-in link to <span className="font-medium text-on-surface">{sentToEmail}</span>
                 </p>
               </div>
 
-              <p className="text-xs text-on-surface-variant text-center font-body">
-                Click the link in the email to continue. The link expires in 1 hour.
+              <p className="text-center text-xs font-body text-on-surface-variant">
+                Click the link in the email to continue. If you do not see it, check your spam folder. The link expires in 1 hour.
               </p>
 
-              <div className="pt-2 border-t border-surface-container-highest text-center">
-                <p className="text-xs text-on-surface-variant font-body">
+              <div className="border-t border-surface-container-highest pt-2 text-center">
+                <p className="text-xs font-body text-on-surface-variant">
                   Didn&apos;t receive it?{' '}
                   <button
                     onClick={handleResend}
-                    className="text-primary hover:text-primary-hover font-medium transition-colors"
+                    className="font-medium text-primary transition-colors hover:text-primary-hover"
                   >
                     Resend
+                  </button>
+                  {' · '}
+                  <button
+                    onClick={resetToIdle}
+                    className="font-medium text-primary transition-colors hover:text-primary-hover"
+                  >
+                    Use a different email
                   </button>
                 </p>
               </div>
             </div>
           )}
 
-          {/* ── Completing: auto-completing auth from email link ── */}
           {state === 'completing' && (
-            <div className="flex flex-col items-center py-8 gap-3">
-              <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-              <p className="text-sm text-on-surface-variant font-body">Verifying…</p>
+            <div className="flex flex-col items-center gap-3 py-8">
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+              <p className="text-sm font-body text-on-surface-variant">Verifying…</p>
             </div>
           )}
 
-          {/* ── Different device: email not in localStorage ── */}
           {state === 'email_not_found' && (
             <form onSubmit={handleManualEmailSubmit} className="space-y-4">
-              <p className="text-sm text-on-surface-variant font-body">
-                To finish verifying, enter the email address this link was sent to:
+              <p className="text-sm font-body text-on-surface-variant">
+                To finish verifying, enter the exact invitation email address this link was sent to:
               </p>
               <input
                 type="email"
@@ -271,30 +380,41 @@ function VerifyContent() {
                 value={manualEmail}
                 onChange={(e) => setManualEmail(e.target.value)}
                 required
-                className="w-full h-12 bg-surface-container-low rounded-xl px-4 text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-1 focus:ring-primary focus:bg-white transition-colors font-body text-sm"
+                className="h-12 w-full rounded-xl bg-surface-container-low px-4 text-sm font-body text-on-surface transition-colors placeholder:text-on-surface-variant focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary"
               />
-              {errorMessage && (
-                <p className="text-xs text-primary font-body">{errorMessage}</p>
-              )}
+              {errorMessage && <p className="text-xs font-body text-primary">{errorMessage}</p>}
               <button
                 type="submit"
-                className="w-full h-12 rounded-xl font-body font-semibold text-sm text-white"
+                className="h-12 w-full rounded-xl font-body text-sm font-semibold text-white"
                 style={{ background: 'linear-gradient(10deg, #BC0007, #E2251D)' }}
               >
                 Confirm email
               </button>
+              <button
+                type="button"
+                onClick={resetToIdle}
+                className="h-12 w-full rounded-xl bg-surface-container-low font-body text-sm font-medium text-on-surface transition-colors hover:bg-surface-container-highest"
+              >
+                Start over
+              </button>
             </form>
           )}
 
-          {/* ── Error ── */}
           {state === 'error' && (
             <div className="space-y-5">
-              <div className="bg-soft-tint rounded-xl p-4 text-center">
+              <div className="rounded-xl bg-soft-tint p-4 text-center">
                 <p className="text-sm font-body text-on-surface">{errorMessage}</p>
               </div>
               <button
+                onClick={handleRetry}
+                className="h-12 w-full rounded-xl font-body text-sm font-medium text-white"
+                style={{ background: 'linear-gradient(10deg, #BC0007, #E2251D)' }}
+              >
+                Try again
+              </button>
+              <button
                 onClick={() => router.push('/widget/search')}
-                className="w-full h-12 bg-surface-container-low rounded-xl font-body font-medium text-sm text-on-surface hover:bg-surface-container-highest transition-colors"
+                className="h-12 w-full rounded-xl bg-surface-container-low font-body text-sm font-medium text-on-surface transition-colors hover:bg-surface-container-highest"
               >
                 Back to search
               </button>
@@ -308,11 +428,13 @@ function VerifyContent() {
 
 export default function VerifyPage() {
   return (
-    <Suspense fallback={
-      <main className="flex justify-center items-center min-h-[100dvh] bg-surface">
-        <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-      </main>
-    }>
+    <Suspense
+      fallback={
+        <main className="flex min-h-[100dvh] items-center justify-center bg-surface">
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        </main>
+      }
+    >
       <VerifyContent />
     </Suspense>
   );

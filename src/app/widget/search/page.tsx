@@ -53,6 +53,8 @@ export default function SearchPage() {
 
   const showNoResults =
     !loading && results !== null && results.length === 0 && searchQuery.length >= 3;
+  const trimmedQuery = searchQuery.trim();
+  const requestReviewHref = `/widget/request-review?type=unknown&name=${encodeURIComponent(trimmedQuery)}`;
 
   return (
     <main className="flex justify-center items-start min-h-[100dvh] bg-surface p-4 pt-12">
@@ -136,28 +138,37 @@ export default function SearchPage() {
 
             {/* Error */}
             {error && (
-              <div className="bg-soft-tint rounded-xl p-4 text-sm text-on-surface text-center font-body">
+              <div className="bg-soft-tint rounded-xl p-4 text-sm text-on-surface text-center font-body animate-fade-in">
                 {error}
               </div>
             )}
 
             {/* No results */}
             {showNoResults && (
-              <div className="bg-surface-container-low rounded-xl p-4 text-center">
+              <div className="bg-surface-container-low rounded-xl p-6 text-center animate-fade-in">
+                <p className="text-base font-medium text-on-surface font-body mb-1">
+                  We couldn&apos;t find you.
+                </p>
                 <p className="text-sm text-on-surface-variant font-body">
                   No matches found for &ldquo;{searchQuery}&rdquo;
                 </p>
+                <Link
+                  href={requestReviewHref}
+                  className="mt-4 inline-flex items-center justify-center px-6 h-10 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-primary-hover transition-colors"
+                >
+                  Request a review
+                </Link>
               </div>
             )}
 
             {/* Results dropdown */}
             {results && results.length > 0 && (
-              <div className="space-y-2">
+              <div className="space-y-2 animate-fade-in">
                 {results.map((guest) => (
                   <button
                     key={guest.id}
                     onClick={() => handleSelect(guest)}
-                    className="w-full p-4 bg-surface-container-low rounded-xl flex items-center justify-between hover:bg-surface-container-highest transition-colors group text-left"
+                    className="w-full p-4 bg-surface-container-low rounded-xl flex items-center justify-between hover:bg-surface-container-highest transition-colors group text-left shadow-sm border border-transparent hover:border-outline-variant/10"
                   >
                     <div>
                       <div className="font-body font-medium text-on-surface text-sm">
@@ -167,8 +178,8 @@ export default function SearchPage() {
                         {guest.maskedEmail}
                       </div>
                     </div>
-                    <span className="text-primary text-xs font-semibold font-body group-hover:translate-x-0.5 transition-transform">
-                      Select →
+                    <span className="text-primary text-xs font-semibold font-body group-hover:translate-x-0.5 transition-transform flex items-center gap-1">
+                      Select <span>→</span>
                     </span>
                   </button>
                 ))}
@@ -178,20 +189,22 @@ export default function SearchPage() {
 
           {/* Footer */}
           <div className="mt-8 pt-5 border-t border-surface-container-highest">
-            <p className="font-body text-xs text-on-surface-variant text-center">
-              Can&apos;t find your name?{' '}
-              <Link
-                href="/widget/request-review?type=unknown"
-                className="text-primary font-medium hover:text-primary-hover transition-colors"
-              >
-                Request a review
-              </Link>
-            </p>
-            <p className="mt-3 font-body text-[11px] text-on-surface-variant text-center">
-              Need internal access?{' '}
+            {!showNoResults && (
+              <p className="font-body text-xs text-on-surface-variant text-center mb-4">
+                Can&apos;t find your name?{' '}
+                <Link
+                  href={requestReviewHref}
+                  className="text-primary font-bold hover:underline transition-all"
+                >
+                  Request a review
+                </Link>
+              </p>
+            )}
+            <p className="font-body text-[12px] text-on-surface-variant text-center flex flex-col items-center gap-1">
+              <span>Need internal access?</span>
               <Link
                 href="/admin/login?from=widget"
-                className="text-primary font-medium hover:text-primary-hover transition-colors"
+                className="text-primary font-semibold hover:text-primary-hover transition-colors px-4 py-1.5 rounded-lg bg-surface hover:bg-surface-container-low border border-outline-variant/10"
               >
                 Admin sign in
               </Link>
