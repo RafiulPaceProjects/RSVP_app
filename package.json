@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:local": "bash -lc 'set -e; trap \"kill 0\" EXIT; npx -y node@24 ./node_modules/firebase-tools/lib/bin/firebase.js emulators:start --config firebase.json --project demo-tinds-rsvp --only auth,firestore,functions & npm run dev -- --hostname 127.0.0.1 --port 3001 & wait -n'",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

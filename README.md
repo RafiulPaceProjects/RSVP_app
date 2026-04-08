@@ -74,6 +74,12 @@ npm install
 npm run dev
 ```
 
+For a full local Firebase-backed workflow, use:
+
+```bash
+npm run dev:local
+```
+
 To run the app against local Firebase emulators, start the emulators in a separate terminal and enable emulator mode for the browser app:
 
 ```bash
@@ -85,6 +91,17 @@ firebase emulators:start --config firebase.json --project demo-tinds-rsvp --only
 ```
 
 The app connects to the local Firestore, Functions, and Auth emulators when `NEXT_PUBLIC_USE_FIREBASE_EMULATORS=true` is set.
+
+To load sample guest data into the local Firestore emulator for fuzzy search testing:
+
+```bash
+cd functions
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8088 \
+	GCLOUD_PROJECT=demo-tinds-rsvp \
+	npm run seed:sample-guests
+```
+
+The sample set includes 20 guests and several names that share the same first three letters, so prefix searches like `ali`, `sam`, and `mar` return multiple matches.
 
 Useful checks:
 

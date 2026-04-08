@@ -1,0 +1,6 @@
+[      94ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:3001/_next/static/chunks/node_modules_next_dist_115brz8._.js:2431
+[     105ms] [LOG] [HMR] connected @ http://127.0.0.1:3001/_next/static/chunks/node_modules_next_dist_115brz8._.js:2431
+[     214ms] [LOG] [Fast Refresh] rebuilding @ http://127.0.0.1:3001/_next/static/chunks/node_modules_next_dist_115brz8._.js:2431
+[     375ms] [LOG] [Fast Refresh] done in 261ms @ http://127.0.0.1:3001/_next/static/chunks/node_modules_next_dist_115brz8._.js:2431
+[    2730ms] [ERROR] Access to fetch at 'http://127.0.0.1:5001/tinds-rsvp-d7c32/us-central1/publicGuestSearch' from origin 'http://127.0.0.1:3001' has been blocked by CORS policy: Response to preflight request doesn't pass access control check: No 'Access-Control-Allow-Origin' header is present on the requested resource. @ http://127.0.0.1:3001/widget/search:0
+[    2730ms] [ERROR] Failed to load resource: net::ERR_FAILED @ http://127.0.0.1:5001/tinds-rsvp-d7c32/us-central1/publicGuestSearch:0

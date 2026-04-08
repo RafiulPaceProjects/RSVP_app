@@ -1,0 +1,26 @@
+- generic [ref=e1]:
+  - main [ref=e2]:
+    - generic [ref=e4]:
+      - generic [ref=e5]:
+        - generic [ref=e8]: Tinds
+        - heading "You're invited." [level=1] [ref=e9]
+        - paragraph [ref=e10]: Search for your invitation by name, then confirm your email to RSVP securely.
+      - generic [ref=e11]:
+        - generic [ref=e12]:
+          - generic [ref=e14]: "1"
+          - generic [ref=e15]: Find
+        - generic [ref=e17]:
+          - generic [ref=e19]: "2"
+          - generic [ref=e20]: Verify
+        - generic [ref=e22]:
+          - generic [ref=e24]: "3"
+          - generic [ref=e25]: RSVP
+      - textbox "Your full name" [active] [ref=e27]: jan
+      - generic [ref=e44]: Search failed. Please check your connection and try again.
+      - paragraph [ref=e32]:
+        - text: Need help finding your invitation?
+        - link "Request a manual review" [ref=e33] [cursor=pointer]:
+          - /url: /widget/request-review?type=unknown&name=jan
+  - button "Open Next.js Dev Tools" [ref=e39] [cursor=pointer]:
+    - img [ref=e40]
+  - alert [ref=e43]

@@ -4,7 +4,7 @@
   "type": "module",
   "main": "src/index.js",
   "engines": {
-    "node": "20"
+    "node": "24"
   },
   "scripts": {
     "serve": "firebase emulators:start --only functions",
@@ -12,11 +12,12 @@
     "test:backend": "node --test ../tests/firebase.rules.test.mjs ../tests/firebase.integration.test.mjs",
     "backfill:guest-search-index": "node ./scripts/backfill-guest-search-index.js",
     "verify:guest-search-index": "node ./scripts/verify-guest-search-index.js",
-    "seed:admin-user": "node ./scripts/seed-admin-user.js"
+    "seed:admin-user": "node ./scripts/seed-admin-user.js",
+    "seed:sample-guests": "node ./scripts/seed-sample-guests.js"
   },
   "dependencies": {
     "firebase-admin": "^12.7.0",
-    "firebase-functions": "^6.0.1"
+    "firebase-functions": "^7.2.3"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.0",
