@@ -4,10 +4,13 @@ import type {
 } from '@/lib/firebase/auth';
 import type {
   DashboardStats,
+  ImportResult,
+  ImportRow,
 } from '@/lib/firebase/admin';
 import type {
   EmailChangeRequest,
   Guest,
+  RSVP,
   UnknownSignupRequest,
 } from '@/types/firebase';
 import type {
@@ -19,8 +22,23 @@ export interface BrowserTestOverrides {
   onUserChanged?: (callback: (user: User | null) => void) => void | (() => void);
   getAdminAccess?: (user: User | null) => Promise<AdminAccessResult>;
   getCurrentUser?: () => { uid?: string | null } | null;
+  searchGuests?: (query: string) => Promise<PublicGuestSummary[]>;
   getPublicGuestById?: (id: string) => Promise<PublicGuestSummary | null>;
   getGuestVerificationSummary?: (id: string) => Promise<GuestVerificationSummary | null>;
+  verifyGuestInvitationEmail?: (guestId: string, email: string) => Promise<boolean>;
+  sendVerificationEmail?: (email: string, guestId: string) => Promise<void>;
+  completeEmailVerification?: (emailLink: string) => Promise<{ email: string }>;
+  completeEmailVerificationWithEmail?: (
+    email: string,
+    emailLink: string
+  ) => Promise<void>;
+  isVerificationLink?: (url: string) => boolean;
+  sendEmailChangeVerificationEmail?: (email: string, guestId: string) => Promise<void>;
+  completeEmailChangeVerification?: (emailLink: string) => Promise<{ email: string }>;
+  completeEmailChangeVerificationWithEmail?: (
+    email: string,
+    emailLink: string
+  ) => Promise<{ email: string }>;
   getGuestById?: (id: string) => Promise<Guest | null>;
   submitRSVP?: (
     guestId: string,
@@ -34,6 +52,10 @@ export interface BrowserTestOverrides {
     requestedEmail: string
   ) => Promise<void>;
   getDashboardStats?: () => Promise<DashboardStats>;
+  listAllGuests?: () => Promise<Guest[]>;
+  addGuest?: (fullName: string, email: string) => Promise<string>;
+  removeGuest?: (id: string) => Promise<void>;
+  listAllRSVPs?: () => Promise<RSVP[]>;
   listUnknownSignupRequests?: () => Promise<UnknownSignupRequest[]>;
   approveUnknownSignup?: (requestId: string, adminUid: string) => Promise<void>;
   listEmailChangeRequests?: () => Promise<EmailChangeRequest[]>;
@@ -43,6 +65,9 @@ export interface BrowserTestOverrides {
     requestId: string,
     adminUid: string
   ) => Promise<void>;
+  importGuests?: (rows: ImportRow[]) => Promise<ImportResult>;
+  exportGuestsCSV?: () => Promise<string>;
+  exportRSVPsCSV?: () => Promise<string>;
 }
 
 declare global {

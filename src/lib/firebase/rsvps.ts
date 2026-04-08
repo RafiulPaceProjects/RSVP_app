@@ -24,6 +24,9 @@ export async function submitRSVP(
 
   const user = auth.currentUser;
   if (!user || !user.email) throw new Error('Not authenticated');
+  if (!guestId.trim()) throw new Error('Missing guest ID');
+  if (!fullName.trim()) throw new Error('Missing guest name');
+  if (response !== 'yes' && response !== 'no') throw new Error('Invalid RSVP response');
 
   const batch = writeBatch(db);
 

@@ -7,27 +7,31 @@ import {
   type User,
   type ActionCodeSettings,
 } from 'firebase/auth';
-import {
-  doc,
-  getDoc,
-  serverTimestamp,
-  setDoc,
-} from 'firebase/firestore';
-import { auth, db, ADMIN_CONFIG } from './config';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db } from './config';
 import type { AdminUser } from '@/types/firebase';
 import { getBrowserTestOverrides } from '@/lib/test-overrides';
 import { normalizeEmail } from './email';
 
 const EMAIL_STORAGE_KEY = 'tindz_emailForSignIn';
 const GUEST_ID_STORAGE_KEY = 'tindz_guestIdForSignIn';
+const EMAIL_CHANGE_STORAGE_KEY = 'tindz_emailChangeEmailForSignIn';
+const VERIFIED_GUEST_CONTEXT_STORAGE_KEY = 'tindz_verifiedGuestContext';
 
 export type AdminAccessFailureReason =
   | 'missing-user'
   | 'missing-email'
   | 'missing-doc'
+  | 'lookup-failed'
+  | 'malformed-doc'
   | 'inactive'
   | 'wrong-role'
   | 'email-mismatch';
+
+export interface VerifiedGuestContext {
+  guestId: string;
+  verifiedEmail: string;
+}
 
 export interface AdminAccessResult {
   allowed: boolean;
@@ -50,36 +54,17 @@ export function getAppUrl(): string {
   return 'http://localhost:3000';
 }
 
-export async function ensureAdminUserRecord(user: User): Promise<void> {
-  if (!user.email) {
-    return;
-  }
-
-  const normalizedEmail = normalizeEmail(user.email);
-  if (normalizedEmail !== normalizeEmail(ADMIN_CONFIG.primaryEmail)) {
-    return;
-  }
-
-  await setDoc(
-    doc(db, 'admin_users', user.uid),
-    {
-      email: normalizedEmail,
-      normalizedEmail,
-      role: 'admin',
-      isActive: true,
-      createdAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
-}
-
 function isAdminRecordAllowed(
   adminUser: AdminUser,
   normalizedEmail: string
 ): {
   allowed: boolean;
-  reason: Exclude<AdminAccessFailureReason, 'missing-user' | 'missing-email' | 'missing-doc'> | null;
+  reason: Exclude<AdminAccessFailureReason, 'missing-user' | 'missing-email' | 'missing-doc' | 'lookup-failed'> | null;
 } {
+  if (typeof adminUser.email !== 'string' || adminUser.email.trim().length === 0) {
+    return { allowed: false, reason: 'malformed-doc' };
+  }
+
   if (adminUser.isActive !== true) {
     return { allowed: false, reason: 'inactive' };
   }
@@ -123,33 +108,26 @@ export async function getAdminAccess(user: User | null): Promise<AdminAccessResu
 
   const normalizedEmail = normalizeEmail(user.email);
 
-  if (normalizedEmail === normalizeEmail(ADMIN_CONFIG.primaryEmail)) {
-    return {
-      allowed: true,
-      adminDocId: user.uid,
-      adminUser: {
-        id: user.uid,
-        email: normalizedEmail,
+  try {
+    const uidSnap = await getDoc(doc(db, 'admin_users', user.uid));
+    if (uidSnap.exists()) {
+      const adminUser = { id: uidSnap.id, ...uidSnap.data() } as AdminUser;
+      const verdict = isAdminRecordAllowed(adminUser, normalizedEmail);
+      return {
+        allowed: verdict.allowed,
+        adminDocId: uidSnap.id,
+        adminUser,
         normalizedEmail,
-        role: 'admin',
-        isActive: true,
-        createdAt: '',
-      },
-      normalizedEmail,
-      reason: null,
-    };
-  }
-
-  const uidSnap = await getDoc(doc(db, 'admin_users', user.uid));
-  if (uidSnap.exists()) {
-    const adminUser = { id: uidSnap.id, ...uidSnap.data() } as AdminUser;
-    const verdict = isAdminRecordAllowed(adminUser, normalizedEmail);
+        reason: verdict.reason,
+      };
+    }
+  } catch {
     return {
-      allowed: verdict.allowed,
-      adminDocId: uidSnap.id,
-      adminUser,
+      allowed: false,
+      adminDocId: null,
+      adminUser: null,
       normalizedEmail,
-      reason: verdict.reason,
+      reason: 'lookup-failed',
     };
   }
 
@@ -170,6 +148,11 @@ export async function sendVerificationEmail(
   email: string,
   guestId: string
 ): Promise<void> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.sendVerificationEmail) {
+    return testOverrides.sendVerificationEmail(email, guestId);
+  }
+
   const normalizedEmail = normalizeEmail(email);
   const actionCodeSettings: ActionCodeSettings = {
     url: `${getAppUrl()}/widget/verify?guestId=${guestId}`,
@@ -187,6 +170,11 @@ export async function sendVerificationEmail(
  * Returns true if the current URL is a Firebase email sign-in link.
  */
 export function isVerificationLink(url: string): boolean {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.isVerificationLink) {
+    return testOverrides.isVerificationLink(url);
+  }
+
   return isSignInWithEmailLink(auth, url);
 }
 
@@ -198,6 +186,11 @@ export function isVerificationLink(url: string): boolean {
 export async function completeEmailVerification(
   emailLink: string
 ): Promise<{ email: string }> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.completeEmailVerification) {
+    return testOverrides.completeEmailVerification(emailLink);
+  }
+
   const email = localStorage.getItem(EMAIL_STORAGE_KEY);
   if (!email) throw new Error('EMAIL_NOT_FOUND');
 
@@ -217,13 +210,116 @@ export async function completeEmailVerificationWithEmail(
   email: string,
   emailLink: string
 ): Promise<void> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.completeEmailVerificationWithEmail) {
+    return testOverrides.completeEmailVerificationWithEmail(email, emailLink);
+  }
+
   await signInWithEmailLink(auth, email, emailLink);
   localStorage.removeItem(EMAIL_STORAGE_KEY);
   localStorage.removeItem(GUEST_ID_STORAGE_KEY);
 }
 
+export async function sendEmailChangeVerificationEmail(
+  email: string,
+  guestId: string
+): Promise<void> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.sendEmailChangeVerificationEmail) {
+    return testOverrides.sendEmailChangeVerificationEmail(email, guestId);
+  }
+
+  const normalizedEmail = normalizeEmail(email);
+  const actionCodeSettings: ActionCodeSettings = {
+    url: `${getAppUrl()}/widget/request-review?type=email-change&guestId=${guestId}`,
+    handleCodeInApp: true,
+  };
+
+  await sendSignInLinkToEmail(auth, normalizedEmail, actionCodeSettings);
+  localStorage.setItem(EMAIL_CHANGE_STORAGE_KEY, normalizedEmail);
+}
+
+export async function completeEmailChangeVerification(
+  emailLink: string
+): Promise<{ email: string }> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.completeEmailChangeVerification) {
+    return testOverrides.completeEmailChangeVerification(emailLink);
+  }
+
+  const email = localStorage.getItem(EMAIL_CHANGE_STORAGE_KEY);
+  if (!email) throw new Error('EMAIL_NOT_FOUND');
+
+  await signInWithEmailLink(auth, email, emailLink);
+  localStorage.removeItem(EMAIL_CHANGE_STORAGE_KEY);
+  return { email };
+}
+
+export async function completeEmailChangeVerificationWithEmail(
+  email: string,
+  emailLink: string
+): Promise<{ email: string }> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.completeEmailChangeVerificationWithEmail) {
+    return testOverrides.completeEmailChangeVerificationWithEmail(email, emailLink);
+  }
+
+  const normalizedEmail = normalizeEmail(email);
+  await signInWithEmailLink(auth, normalizedEmail, emailLink);
+  localStorage.removeItem(EMAIL_CHANGE_STORAGE_KEY);
+  return { email: normalizedEmail };
+}
+
 export function signOut() {
+  clearVerifiedGuestContext();
   return firebaseSignOut(auth);
+}
+
+export function setVerifiedGuestContext(context: VerifiedGuestContext) {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  localStorage.setItem(
+    VERIFIED_GUEST_CONTEXT_STORAGE_KEY,
+    JSON.stringify({
+      guestId: context.guestId,
+      verifiedEmail: normalizeEmail(context.verifiedEmail),
+    })
+  );
+}
+
+export function getVerifiedGuestContext(): VerifiedGuestContext | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const stored = localStorage.getItem(VERIFIED_GUEST_CONTEXT_STORAGE_KEY);
+  if (!stored) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(stored) as Partial<VerifiedGuestContext>;
+    if (typeof parsed.guestId !== 'string' || typeof parsed.verifiedEmail !== 'string') {
+      return null;
+    }
+
+    return {
+      guestId: parsed.guestId,
+      verifiedEmail: normalizeEmail(parsed.verifiedEmail),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearVerifiedGuestContext() {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  localStorage.removeItem(VERIFIED_GUEST_CONTEXT_STORAGE_KEY);
 }
 
 export function getCurrentUser(): User | null {

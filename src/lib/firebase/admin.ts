@@ -14,12 +14,40 @@ import { auth, db } from './config';
 import { getAdminAccess } from './auth';
 import { normalizeName } from './guests';
 import { hashEmailForLookup, maskEmail, normalizeEmail } from './email';
-import type { Guest, RSVP, UnknownSignupRequest, EmailChangeRequest } from '@/types/firebase';
+import type { Guest, RSVP, UnknownSignupRequest, EmailChangeRequest, StoredEmailChangeRequest } from '@/types/firebase';
 import { getBrowserTestOverrides } from '@/lib/test-overrides';
 
 type FirestoreTimestampLike = {
   toDate: () => Date;
 };
+
+type ReviewableStatus = 'pending' | 'approved' | 'denied';
+
+function assertPendingStatus(status: unknown, entityName: string): asserts status is 'pending' {
+  if (status === 'pending') {
+    return;
+  }
+
+  if (status === 'approved' || status === 'denied') {
+    throw new Error(`${entityName} has already been reviewed.`);
+  }
+
+  throw new Error(`${entityName} is in an invalid state.`);
+}
+
+async function findActiveGuestByEmail(email: string): Promise<Guest | null> {
+  const normalizedEmail = normalizeEmail(email);
+  const snap = await getDocs(
+    query(
+      collection(db, 'guests'),
+      where('email', '==', normalizedEmail),
+      where('status', '==', 'active')
+    )
+  );
+
+  const first = snap.docs[0];
+  return first ? ({ id: first.id, ...first.data() } as Guest) : null;
+}
 
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 
@@ -88,6 +116,11 @@ export async function getDashboardStats(): Promise<DashboardStats> {
 // ─── Guests ───────────────────────────────────────────────────────────────────
 
 export async function listAllGuests(): Promise<Guest[]> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.listAllGuests) {
+    return testOverrides.listAllGuests();
+  }
+
   await assertAdminFirestoreAccess();
   // Note: For production with >500 guests, pagination should be added here.
   const snap = await getDocs(query(collection(db, 'guests'), orderBy('fullName')));
@@ -95,6 +128,11 @@ export async function listAllGuests(): Promise<Guest[]> {
 }
 
 export async function addGuest(fullName: string, email: string): Promise<string> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.addGuest) {
+    return testOverrides.addGuest(fullName, email);
+  }
+
   await assertAdminFirestoreAccess();
   const normalizedEmail = normalizeEmail(email);
   const trimmedName = fullName.trim();
@@ -131,6 +169,11 @@ export async function addGuest(fullName: string, email: string): Promise<string>
 }
 
 export async function removeGuest(id: string): Promise<void> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.removeGuest) {
+    return testOverrides.removeGuest(id);
+  }
+
   await assertAdminFirestoreAccess();
   const guestRef = doc(db, 'guests', id);
   const guestSnap = await getDoc(guestRef);
@@ -155,6 +198,11 @@ export async function removeGuest(id: string): Promise<void> {
 // ─── RSVPs ────────────────────────────────────────────────────────────────────
 
 export async function listAllRSVPs(): Promise<RSVP[]> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.listAllRSVPs) {
+    return testOverrides.listAllRSVPs();
+  }
+
   await assertAdminFirestoreAccess();
   const snap = await getDocs(query(collection(db, 'rsvps'), orderBy('submittedAt', 'desc')));
   return snap.docs.map((d) => ({ id: d.id, ...d.data() } as RSVP));
@@ -182,8 +230,17 @@ export async function approveUnknownSignup(requestId: string, adminUid: string):
   await assertAdminFirestoreAccess();
   const reqSnap = await getDoc(doc(db, 'unknown_signup_requests', requestId));
   if (!reqSnap.exists()) throw new Error('Request not found');
-  
-  const { fullName, email } = reqSnap.data();
+
+  const request = { id: reqSnap.id, ...reqSnap.data() } as UnknownSignupRequest;
+  assertPendingStatus(request.status, 'Unknown signup request');
+
+  const fullName = request.fullName.trim();
+  const email = normalizeEmail(request.email);
+  const existingGuest = await findActiveGuestByEmail(email);
+  if (existingGuest) {
+    throw new Error('An active guest already exists for this email.');
+  }
+
   const normalizedName = normalizeName(fullName);
   const maskedEmail = maskEmail(email);
   const emailHash = await hashEmailForLookup(email);
@@ -234,6 +291,14 @@ export async function denyRequest(
   }
 
   await assertAdminFirestoreAccess();
+  const requestSnap = await getDoc(doc(db, collectionName, requestId));
+  if (!requestSnap.exists()) {
+    throw new Error('Request not found');
+  }
+
+  const status = requestSnap.data().status as ReviewableStatus | undefined;
+  assertPendingStatus(status, 'Request');
+
   await batchUpdate(requestId, collectionName, {
     status: 'denied',
     reviewedAt: serverTimestamp(),
@@ -260,7 +325,7 @@ export async function listEmailChangeRequests(): Promise<EmailChangeRequest[]> {
   const snap = await getDocs(query(collection(db, 'email_change_requests'), orderBy('createdAt', 'desc')));
   const requests = await Promise.all(
     snap.docs.map(async (d) => {
-      const request = { id: d.id, ...d.data() } as EmailChangeRequest;
+      const request = { id: d.id, ...d.data() } as StoredEmailChangeRequest;
       const guestSnap = await getDoc(doc(db, 'guests', request.guestId));
       const currentEmail = guestSnap.exists() ? (guestSnap.data().email as string) : undefined;
 
@@ -283,11 +348,21 @@ export async function approveEmailChange(requestId: string, adminUid: string): P
   await assertAdminFirestoreAccess();
   const reqSnap = await getDoc(doc(db, 'email_change_requests', requestId));
   if (!reqSnap.exists()) throw new Error('Request not found');
-  
-  const { guestId, requestedEmail } = reqSnap.data();
+
+  const request = { id: reqSnap.id, ...reqSnap.data() } as StoredEmailChangeRequest;
+  assertPendingStatus(request.status, 'Email change request');
+
+  const { guestId } = request;
+  const requestedEmail = normalizeEmail(request.requestedEmail);
   const guestSnap = await getDoc(doc(db, 'guests', guestId));
   if (!guestSnap.exists()) throw new Error('Guest not found');
-  
+  if (guestSnap.data().status !== 'active') throw new Error('Guest is no longer active');
+
+  const conflictingGuest = await findActiveGuestByEmail(requestedEmail);
+  if (conflictingGuest && conflictingGuest.id !== guestId) {
+    throw new Error('Another active guest already uses that email.');
+  }
+
   const maskedEmail = maskEmail(requestedEmail);
   const emailHash = await hashEmailForLookup(requestedEmail);
 
@@ -330,8 +405,27 @@ export interface ImportResult {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DANGEROUS_CSV_PREFIX_RE = /^[=+\-@\t\r]/;
+
+function sanitizeImportedCell(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  if (trimmed.startsWith("'") && DANGEROUS_CSV_PREFIX_RE.test(trimmed.slice(1))) {
+    return trimmed.slice(1);
+  }
+
+  return trimmed;
+}
 
 export async function importGuests(rows: ImportRow[]): Promise<ImportResult> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.importGuests) {
+    return testOverrides.importGuests(rows);
+  }
+
   await assertAdminFirestoreAccess();
 
   // Optimization: Only check emails that are actually in the import list
@@ -363,8 +457,8 @@ export async function importGuests(rows: ImportRow[]): Promise<ImportResult> {
     for (let j = 0; j < chunk.length; j++) {
       const row = chunk[j];
       const rowNum = i + j + 1;
-      const name = (row.full_name || '').trim();
-      const email = (row.email || '').trim().toLowerCase();
+      const name = sanitizeImportedCell(row.full_name || '');
+      const email = sanitizeImportedCell(row.email || '').toLowerCase();
 
       if (!name) {
         errors.push({ row: rowNum, reason: 'Missing full_name' });
@@ -412,7 +506,12 @@ export async function importGuests(rows: ImportRow[]): Promise<ImportResult> {
       try {
         await batch.commit();
       } catch (err) {
-        errors.push({ row: i + 1, reason: `Batch failed: ${err instanceof Error ? err.message : 'Unknown error'}` });
+        const chunkStart = i + 1;
+        const chunkEnd = Math.min(i + chunk.length, rows.length);
+        errors.push({
+          row: chunkStart,
+          reason: `Batch failed for rows ${chunkStart}-${chunkEnd}: ${err instanceof Error ? err.message : 'Unknown error'}`,
+        });
         // Correct the count if batch failed
         created -= (batchOperations / 2);
       }
@@ -457,6 +556,11 @@ function serializeSubmittedAt(value: unknown): string {
 }
 
 export async function exportGuestsCSV(): Promise<string> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.exportGuestsCSV) {
+    return testOverrides.exportGuestsCSV();
+  }
+
   await assertAdminFirestoreAccess();
   const guests = await listAllGuests();
   const rows = guests.map((g) => [
@@ -469,6 +573,11 @@ export async function exportGuestsCSV(): Promise<string> {
 }
 
 export async function exportRSVPsCSV(): Promise<string> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.exportRSVPsCSV) {
+    return testOverrides.exportRSVPsCSV();
+  }
+
   await assertAdminFirestoreAccess();
   const rsvps = await listAllRSVPs();
   const rows = rsvps.map((r) => [

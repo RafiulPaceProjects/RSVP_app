@@ -1,4 +1,7 @@
 {
+  "functions": {
+    "source": "functions"
+  },
   "hosting": {
     "public": "out",
     "cleanUrls": true,
@@ -12,12 +15,16 @@
         "source": "/widget/**",
         "headers": [
           {
-            "key": "X-Frame-Options",
-            "value": "ALLOWALL"
-          },
-          {
             "key": "Content-Security-Policy",
             "value": "frame-ancestors *"
+          },
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "strict-origin-when-cross-origin"
           }
         ]
       }
@@ -57,5 +64,14 @@
     "location": "nam5",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
+  },
+  "emulators": {
+    "firestore": {
+      "port": 8088
+    },
+    "ui": {
+      "enabled": false
+    },
+    "singleProjectMode": true
   }
 }

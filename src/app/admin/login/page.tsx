@@ -1,19 +1,18 @@
 'use client';
 
 import { Suspense, useState, useEffect, useCallback } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import {
   sendSignInLinkToEmail,
   isSignInWithEmailLink,
   signInWithEmailLink,
   type AuthError,
 } from 'firebase/auth';
-import { auth, ADMIN_CONFIG } from '@/lib/firebase/config';
+import { auth } from '@/lib/firebase/config';
 import { getAdminAccess, getAppUrl } from '@/lib/firebase/auth';
 import { normalizeEmail } from '@/lib/firebase/email';
 
 const EMAIL_KEY = 'tindz_adminEmailForSignIn';
-const WIDGET_ADMIN_EMAIL = ADMIN_CONFIG.primaryEmail;
 type AdminLoginState =
   | 'idle'
   | 'sending'
@@ -24,18 +23,12 @@ type AdminLoginState =
 
 function AdminLoginContent() {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const [widgetEntry, setWidgetEntry] = useState(false);
   const [email, setEmail] = useState('');
   const [manualEmail, setManualEmail] = useState('');
   const [state, setState] = useState<AdminLoginState>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [requiresManualCompletion, setRequiresManualCompletion] = useState(false);
-  const effectiveEmail = widgetEntry ? WIDGET_ADMIN_EMAIL : email;
-
-  useEffect(() => {
-    setWidgetEntry(searchParams.get('from') === 'widget');
-  }, [searchParams]);
+  const effectiveEmail = email;
 
   const completeAdminSignIn = useCallback(async (submittedEmail: string) => {
     setState('completing');
@@ -44,7 +37,6 @@ function AdminLoginContent() {
     try {
       const result = await signInWithEmailLink(auth, submittedEmail, window.location.href);
       localStorage.removeItem(EMAIL_KEY);
-      // Removed: ensureAdminUserRecord(result.user). This should be done via bootstrap or manual admin action.
 
       const access = await getAdminAccess(result.user);
       if (!access.allowed) {
@@ -99,11 +91,6 @@ function AdminLoginContent() {
     e.preventDefault();
     if (!effectiveEmail.trim()) return;
     const normalizedEmail = normalizeEmail(effectiveEmail);
-    if (widgetEntry && normalizedEmail !== normalizeEmail(WIDGET_ADMIN_EMAIL)) {
-      setErrorMsg(`Widget admin access is restricted to ${WIDGET_ADMIN_EMAIL}.`);
-      setState('error');
-      return;
-    }
 
     setState('sending');
     setErrorMsg(null);
@@ -123,15 +110,10 @@ function AdminLoginContent() {
 
   async function handleManualEmailSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const submittedEmail = widgetEntry ? WIDGET_ADMIN_EMAIL : manualEmail;
+    const submittedEmail = manualEmail;
     if (!submittedEmail.trim()) return;
 
     const normalizedEmail = normalizeEmail(submittedEmail);
-    if (widgetEntry && normalizedEmail !== normalizeEmail(WIDGET_ADMIN_EMAIL)) {
-      setErrorMsg(`Widget admin access is restricted to ${WIDGET_ADMIN_EMAIL}.`);
-      setState('error');
-      return;
-    }
 
     setState('completing');
     setRequiresManualCompletion(false);
@@ -139,9 +121,9 @@ function AdminLoginContent() {
   }
 
   return (
-    <main className="flex justify-center items-center min-h-[100dvh] bg-surface">
+    <main className="widget-shell flex min-h-[100dvh] items-center justify-center bg-surface px-4">
       <div className="w-full max-w-sm">
-        <div className="bg-surface-container-lowest shadow-ambient rounded-2xl p-10 text-center">
+        <div className="widget-panel p-10 text-center">
 
           <div className="flex items-center justify-center gap-2 mb-10">
             <div className="w-2 h-2 rounded-full bg-primary" />
@@ -153,14 +135,18 @@ function AdminLoginContent() {
           <h1 className="font-display text-2xl font-bold tracking-tight text-on-surface mb-2">
             Admin access
           </h1>
+          <div className="status-pill mb-6 inline-flex px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em]">
+            Internal only
+          </div>
 
           {/* ── Idle / form ── */}
           {(state === 'idle' || state === 'sending') && (
             <>
-              <p className="font-body text-sm text-on-surface-variant mb-8">
-                {widgetEntry
-                  ? `Widget admin access is restricted to ${WIDGET_ADMIN_EMAIL}. This is usually for wedding organizers only.`
-                  : 'Enter your admin email address. We\’ll send a secure sign-in link directly to your inbox.'}
+              <p className="mb-8 font-body text-sm leading-relaxed text-on-surface-variant">
+                Enter your admin email address and we&apos;ll send a secure sign-in link to your inbox.
+              </p>
+              <p className="mb-4 rounded-xl bg-surface-container-low p-3 text-left text-xs font-body leading-relaxed text-on-surface-variant">
+                Open the sign-in link on this device if possible. If you open it in a different browser or on another device, you&apos;ll need to enter the same email again to finish.
               </p>
               <form onSubmit={handleSend} className="space-y-3 text-left">
                 <input
@@ -170,14 +156,12 @@ function AdminLoginContent() {
                   onChange={(e) => setEmail(e.target.value)}
                   required
                   autoFocus
-                  disabled={widgetEntry}
                   className="w-full h-12 bg-surface-container-low rounded-xl px-4 text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-1 focus:ring-primary focus:bg-white transition-colors font-body text-sm"
                 />
                 <button
                   type="submit"
                   disabled={state === 'sending'}
-                  className="w-full h-12 rounded-xl font-body font-semibold text-sm text-white disabled:opacity-60 flex items-center justify-center gap-2"
-                  style={{ background: 'linear-gradient(10deg, #BC0007, #E2251D)' }}
+                  className="primary-button flex h-12 w-full items-center justify-center gap-2 rounded-xl font-body text-sm font-semibold text-white disabled:opacity-60"
                 >
                   {state === 'sending' ? (
                     <>
@@ -194,51 +178,47 @@ function AdminLoginContent() {
 
           {/* ── Sent ── */}
           {state === 'sent' && (
-            <div className="space-y-4">
-              <div className="bg-soft-tint rounded-xl p-5">
+              <div className="space-y-4">
+              <div className="rounded-2xl bg-soft-tint p-5">
                 <div className="text-2xl mb-2">📬</div>
                 <p className="font-body font-semibold text-on-surface mb-1">Check your inbox</p>
                 <p className="font-body text-sm text-on-surface-variant">
-                  Sign-in link sent to <span className="font-medium text-on-surface">{effectiveEmail}</span>
+                  Your sign-in link was sent to <span className="font-medium text-on-surface">{effectiveEmail}</span>
                 </p>
               </div>
               <p className="font-body text-xs text-on-surface-variant">
-                Click the link in the email to access the admin panel.{' '}
-                {!widgetEntry && (
-                  <button
-                    onClick={() => setState('idle')}
-                    className="text-primary hover:text-primary-hover font-medium transition-colors"
-                  >
-                    Use a different email
-                  </button>
-                )}
+                Open the link in that email to continue to the admin panel.{' '}
+                <button
+                  onClick={() => setState('idle')}
+                  className="text-primary hover:text-primary-hover font-medium transition-colors"
+                >
+                  Send it to a different email
+                </button>
               </p>
             </div>
           )}
 
           {(state === 'email_not_found' || requiresManualCompletion) && (
             <div className="space-y-4 text-left">
-              <div className="bg-soft-tint rounded-xl p-4 text-center">
-                <p className="font-body font-semibold text-on-surface mb-1">Enter your email to finish sign-in</p>
+              <div className="rounded-2xl bg-soft-tint p-4 text-center">
+                <p className="font-body font-semibold text-on-surface mb-1">Enter your email to finish signing in</p>
                 <p className="font-body text-sm text-on-surface-variant">
-                  This usually happens when you opened the link on a different device or browser.
+                  This usually happens when the link was opened on a different device or in a different browser.
                 </p>
               </div>
               <form onSubmit={handleManualEmailSubmit} className="space-y-3">
                 <input
                   type="email"
                   placeholder="your@email.com"
-                  value={widgetEntry ? WIDGET_ADMIN_EMAIL : manualEmail}
+                  value={manualEmail}
                   onChange={(e) => setManualEmail(e.target.value)}
                   required
                   autoFocus
-                  disabled={widgetEntry}
                   className="w-full h-12 bg-surface-container-low rounded-xl px-4 text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-1 focus:ring-primary focus:bg-white transition-colors font-body text-sm"
                 />
                 <button
                   type="submit"
-                  className="w-full h-12 rounded-xl font-body font-semibold text-sm text-white"
-                  style={{ background: 'linear-gradient(10deg, #BC0007, #E2251D)' }}
+                  className="primary-button h-12 w-full rounded-xl font-body text-sm font-semibold text-white"
                 >
                   Complete sign-in
                 </button>

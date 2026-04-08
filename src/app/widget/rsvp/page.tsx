@@ -4,8 +4,8 @@ import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { FirebaseError } from 'firebase/app';
 import Link from 'next/link';
-import { getGuestById } from '@/lib/firebase/guests';
-import { onUserChanged } from '@/lib/firebase/auth';
+import { getGuestById, getPublicGuestById } from '@/lib/firebase/guests';
+import { clearVerifiedGuestContext, getVerifiedGuestContext, onUserChanged } from '@/lib/firebase/auth';
 import { submitRSVP } from '@/lib/firebase/rsvps';
 import type { Guest } from '@/types/firebase';
 
@@ -18,35 +18,56 @@ function RSVPContent() {
 
   const [state, setState] = useState<RSVPState>('loading');
   const [guest, setGuest] = useState<Guest | null>(null);
+  const [correctionGuestName, setCorrectionGuestName] = useState('');
   const [selected, setSelected] = useState<'yes' | 'no' | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [showCorrectionRequest, setShowCorrectionRequest] = useState(false);
 
   useEffect(() => {
     if (!guestId) {
-      router.replace('/widget/search');
+      router.replace('/widget/search?reason=missing-invitation');
       return;
     }
 
     // Wait for auth state to settle, then load guest
     const unsubscribe = onUserChanged(async (user) => {
       if (!user) {
-        router.replace(`/widget/verify?guestId=${guestId}`);
+        clearVerifiedGuestContext();
+        setShowCorrectionRequest(false);
+        router.replace(`/widget/verify?guestId=${guestId}&reason=session-expired`);
         return;
       }
 
       try {
+        const verifiedContext = getVerifiedGuestContext();
+        const normalizedUserEmail = user.email?.toLowerCase() ?? '';
+        if (
+          !verifiedContext ||
+          verifiedContext.guestId !== guestId ||
+          verifiedContext.verifiedEmail !== normalizedUserEmail
+        ) {
+          setShowCorrectionRequest(false);
+          router.replace(`/widget/verify?guestId=${guestId}&reason=session-expired`);
+          return;
+        }
+
         // Force a fresh token so Firestore rules see the settled email-link auth state.
         await user.getIdToken(true);
         const g = await getGuestById(guestId);
         if (!g || g.status !== 'active') {
+          setShowCorrectionRequest(false);
           setErrorMessage('This invitation could not be found.');
           setState('error');
           return;
         }
 
+        setGuest(g);
+
         // Guard: email must match
         if (user.email?.toLowerCase() !== g.email.toLowerCase()) {
+          setCorrectionGuestName(g.fullName);
           setErrorMessage('Your verified email does not match this invitation. Please go back and search for your name.');
+          setShowCorrectionRequest(true);
           setState('error');
           return;
         }
@@ -54,20 +75,26 @@ function RSVPContent() {
         // Already RSVP'd
         if (g.rsvpStatus !== 'pending') {
           setSelected(g.rsvpStatus as 'yes' | 'no');
-          setGuest(g);
           setState('ready');
           return;
         }
 
-        setGuest(g);
         setState('ready');
       } catch (error) {
         if (error instanceof FirebaseError && error.code === 'permission-denied') {
+          try {
+            const summary = await getPublicGuestById(guestId);
+            setCorrectionGuestName(summary?.fullName ?? '');
+          } catch {
+            setCorrectionGuestName('');
+          }
           setErrorMessage('Your verified email does not match the invitation email on file. Go back and request a correction if needed.');
+          setShowCorrectionRequest(true);
           setState('error');
           return;
         }
 
+        setShowCorrectionRequest(false);
         setErrorMessage('Failed to load your invitation. Please try again.');
         setState('error');
       }
@@ -83,9 +110,11 @@ function RSVPContent() {
     setSelected(response);
     setState('submitting');
     setErrorMessage(null);
+    setShowCorrectionRequest(false);
 
     try {
       await submitRSVP(guestId, guest.fullName, response);
+      clearVerifiedGuestContext();
       router.push(`/widget/success?response=${response}&name=${encodeURIComponent(guest.fullName)}`);
     } catch {
       setErrorMessage('Failed to submit your RSVP. Please try again.');
@@ -94,15 +123,13 @@ function RSVPContent() {
   }
 
   const alreadyRSVPd = guest && guest.rsvpStatus !== 'pending';
-  const canRequestCorrection = Boolean(
-    guestId && errorMessage?.toLowerCase().includes('does not match')
-  );
-  const correctionHref = `/widget/request-review?type=email-change&guestId=${guestId ?? ''}&name=${encodeURIComponent(guest?.fullName ?? '')}`;
+  const canRequestCorrection = Boolean(guestId && showCorrectionRequest);
+  const correctionHref = `/widget/request-review?type=email-change&guestId=${guestId ?? ''}&name=${encodeURIComponent(guest?.fullName ?? correctionGuestName)}`;
 
   return (
-    <main className="flex justify-center items-start min-h-[100dvh] bg-surface p-4 pt-12">
+    <main className="widget-shell flex min-h-[100dvh] items-start justify-center bg-surface p-4 pt-12">
       <div className="w-full max-w-[440px]">
-        <div className="bg-surface-container-lowest shadow-ambient rounded-2xl p-8">
+        <div className="widget-panel p-8">
 
           {/* Header */}
           <header className="mb-8">
@@ -115,6 +142,9 @@ function RSVPContent() {
             <h1 className="font-display text-2xl font-bold tracking-tight text-on-surface mb-1">
               Will you attend?
             </h1>
+            <p className="font-body text-sm text-on-surface-variant">
+              Please let us know either way so we can plan accordingly.
+            </p>
           </header>
 
           {/* Step indicator */}
@@ -167,23 +197,36 @@ function RSVPContent() {
           {(state === 'ready' || state === 'submitting') && guest && (
             <div className="space-y-6">
               {/* Guest card */}
-              <div className="bg-surface-container-low rounded-xl p-4">
+              <div className="widget-card p-4">
                 <p className="text-xs text-on-surface-variant font-body mb-1">Attending as</p>
                 <p className="font-body font-semibold text-on-surface">{guest.fullName}</p>
               </div>
 
               {alreadyRSVPd ? (
                 /* Already responded */
-                <div className="bg-soft-tint rounded-xl p-5 text-center">
-                  <p className="font-body font-semibold text-on-surface mb-1">
-                    You already RSVP&apos;d
+                <div className="space-y-4">
+                  <div className="rounded-2xl bg-soft-tint p-5 text-center">
+                    <p className="font-body font-semibold text-on-surface mb-1">
+                      You already RSVP&apos;d
+                    </p>
+                    <p className="font-body text-sm text-on-surface-variant">
+                      Your response:{' '}
+                      <span className="font-semibold text-on-surface capitalize">
+                        {guest.rsvpStatus}
+                      </span>
+                    </p>
+                  </div>
+
+                  <p className="rounded-xl bg-surface-container-low p-4 text-center text-xs font-body leading-relaxed text-on-surface-variant">
+                    Need to review another invitation or ask for help updating this response? Start from search and follow the support path from there.
                   </p>
-                  <p className="font-body text-sm text-on-surface-variant">
-                    Your response:{' '}
-                    <span className="font-semibold text-on-surface capitalize">
-                      {guest.rsvpStatus}
-                    </span>
-                  </p>
+
+                  <button
+                    onClick={() => router.push('/widget/search')}
+                    className="secondary-button h-12 w-full rounded-xl font-body text-sm font-medium text-on-surface transition-colors hover:bg-surface-container-highest"
+                  >
+                    Back to search
+                  </button>
                 </div>
               ) : (
                 /* Yes / No buttons */
@@ -193,10 +236,10 @@ function RSVPContent() {
                     disabled={state === 'submitting'}
                     className={`h-16 rounded-xl font-body font-semibold text-base transition-all ${
                       selected === 'yes'
-                        ? 'text-white shadow-ambient scale-[1.02]'
+                        ? 'primary-button text-white shadow-ambient scale-[1.02]'
                         : 'text-white hover:opacity-90'
                     } disabled:opacity-60`}
-                    style={{ background: 'linear-gradient(10deg, #BC0007, #E2251D)' }}
+                    style={selected === 'yes' ? undefined : { background: 'linear-gradient(10deg, #BC0007, #E2251D)' }}
                   >
                     {state === 'submitting' && selected === 'yes' ? (
                       <span className="flex items-center justify-center gap-2">
@@ -214,7 +257,7 @@ function RSVPContent() {
                     className={`h-16 rounded-xl font-body font-semibold text-base transition-all ${
                       selected === 'no'
                         ? 'bg-surface-container-highest text-on-surface scale-[1.02]'
-                        : 'bg-surface-container-low text-on-surface hover:bg-surface-container-highest'
+                        : 'secondary-button text-on-surface hover:bg-surface-container-highest'
                     } disabled:opacity-60`}
                   >
                     {state === 'submitting' && selected === 'no' ? (
@@ -245,15 +288,14 @@ function RSVPContent() {
               {canRequestCorrection && (
                 <Link
                   href={correctionHref}
-                  className="block w-full h-12 rounded-xl font-body font-medium text-sm text-white text-center leading-[3rem]"
-                  style={{ background: 'linear-gradient(10deg, #BC0007, #E2251D)' }}
+                  className="primary-button block h-12 w-full rounded-xl text-center font-body text-sm font-medium leading-[3rem] text-white"
                 >
-                  Request email correction
+                  Request email update
                 </Link>
               )}
               <button
                 onClick={() => router.push('/widget/search')}
-                className="w-full h-12 bg-surface-container-low rounded-xl font-body font-medium text-sm text-on-surface hover:bg-surface-container-highest transition-colors"
+                className="secondary-button h-12 w-full rounded-xl font-body text-sm font-medium text-on-surface transition-colors hover:bg-surface-container-highest"
               >
                 Back to search
               </button>

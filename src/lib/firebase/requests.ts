@@ -1,6 +1,8 @@
-import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from './config';
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import { auth, db, functions } from './config';
 import { getBrowserTestOverrides } from '@/lib/test-overrides';
+import { hashEmailForLookup } from './email';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -40,12 +42,11 @@ export async function submitUnknownSignupRequest(
   const name = validateNameInput(fullName);
   const mail = validateEmailInput(email, 'INVALID_EMAIL');
 
-  await addDoc(collection(db, 'unknown_signup_requests'), {
-    fullName: name,
-    email: mail,
-    status: 'pending',
-    createdAt: serverTimestamp(),
-  });
+  const callable = httpsCallable<
+    { fullName: string; email: string },
+    { ok: boolean }
+  >(functions, 'submitUnknownSignupRequest');
+  await callable({ fullName: name, email: mail });
 }
 
 /**
@@ -66,8 +67,24 @@ export async function submitEmailChangeRequest(
   if (!guestId) throw new Error('MISSING_GUEST_ID');
 
   const targetMail = validateEmailInput(requestedEmail, 'INVALID_EMAIL');
+  const currentUserEmail = auth.currentUser?.email;
+  if (!currentUserEmail || normalizeEmailInput(currentUserEmail) !== targetMail) {
+    throw new Error('EMAIL_NOT_VERIFIED');
+  }
 
-  await addDoc(collection(db, 'email_change_requests'), {
+  const requestId = `${guestId}__${await hashEmailForLookup(targetMail)}`;
+  const requestRef = doc(db, 'email_change_requests', requestId);
+  const existing = await getDoc(requestRef);
+
+  if (existing.exists()) {
+    const status = existing.data().status;
+    if (status === 'pending') {
+      return;
+    }
+    throw new Error('REQUEST_ALREADY_REVIEWED');
+  }
+
+  await setDoc(requestRef, {
     guestId,
     fullName: name,
     requestedEmail: targetMail,

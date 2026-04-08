@@ -20,25 +20,18 @@ service cloud.firestore {
 
     // ─── Admin logic ──────────────────────────────────────────────────────────
 
-    function isAllowedAdminEmail() {
-      // Primary admin bootstrap email
-      return signedIn()
-        && request.auth.token.email is string
-        && request.auth.token.email.lower() == "hello@tinds.com";
-    }
-
     function adminPath() {
       return /databases/$(database)/documents/admin_users/$(request.auth.uid);
     }
 
     function isAdmin() {
-      // Admin if they are the primary bootstrap email OR they have an active admin document
-      return isAllowedAdminEmail() || (
-        signedIn()
+      return signedIn()
         && exists(adminPath())
         && get(adminPath()).data.isActive == true
         && get(adminPath()).data.role == 'admin'
-      );
+        && get(adminPath()).data.normalizedEmail is string
+        && request.auth.token.email is string
+        && get(adminPath()).data.normalizedEmail == request.auth.token.email;
     }
 
     // ─── Guest logic ──────────────────────────────────────────────────────────
@@ -46,23 +39,27 @@ service cloud.firestore {
     function isGuestSelf() {
       return emailVerified()
         && request.auth.token.email is string
-        && resource.data.email.lower() == request.auth.token.email.lower();
+        && resource.data.email == request.auth.token.email;
     }
 
     function guestMatchesAuth(guestId) {
       return emailVerified()
         && request.auth.token.email is string
         && exists(/databases/$(database)/documents/guests/$(guestId))
-        && get(/databases/$(database)/documents/guests/$(guestId)).data.email.lower() == request.auth.token.email.lower();
+        && get(/databases/$(database)/documents/guests/$(guestId)).data.email == request.auth.token.email;
     }
 
     // ─── Collections ──────────────────────────────────────────────────────────
 
     match /guest_search_index/{guestId} {
-      // Public name-based lookup for widget
-      allow get: if true; // Let null snapshot handle non-existent documents
-      allow list: if request.query.limit != null && request.query.limit <= 5;
+      // Public widget reads go through Cloud Functions.
+      allow get, list: if false;
       allow write: if isAdmin();
+    }
+
+    match /callable_rate_limits/{docId} {
+      // Callable-only abuse mitigation state, written via Admin SDK.
+      allow read, write: if false;
     }
 
     match /guests/{guestId} {
@@ -80,7 +77,7 @@ service cloud.firestore {
       // Guest-submitted RSVP responses
       allow create: if emailVerified()
         && request.resource.data.guestId is string
-        && request.resource.data.email.lower() == request.auth.token.email.lower()
+        && request.resource.data.email == request.auth.token.email
         && guestMatchesAuth(request.resource.data.guestId)
         && request.resource.data.keys().hasAll(['guestId', 'fullName', 'email', 'response', 'submittedAt'])
         && request.resource.data.submittedAt == request.time;
@@ -88,20 +85,29 @@ service cloud.firestore {
     }
 
     match /unknown_signup_requests/{requestId} {
-      // Public request for users not in the guest list
-      allow create: if request.resource.data.keys().hasOnly(['fullName', 'email', 'status', 'createdAt'])
-        && request.resource.data.fullName is string
-        && request.resource.data.fullName.size() > 1
-        && request.resource.data.fullName.size() <= 200
-        && isValidEmail(request.resource.data.email)
-        && request.resource.data.status == 'pending'
-        && request.resource.data.createdAt == request.time;
+      // Public creation goes through Cloud Functions.
+      allow create: if false;
       allow read, update, delete: if isAdmin();
     }
 
     match /email_change_requests/{requestId} {
-      // Pre-auth request to update the email on file for a guest
-      allow create: if request.resource.data.keys().hasOnly(['guestId', 'fullName', 'requestedEmail', 'status', 'createdAt'])
+      // Verified request to update the email on file for a guest
+      allow get: if isAdmin() || (
+        emailVerified()
+        && (
+          resource == null
+          || (
+            resource.data.requestedEmail is string
+            && request.auth.token.email is string
+            && resource.data.requestedEmail == request.auth.token.email
+          )
+        )
+      );
+      allow list: if isAdmin();
+      allow create: if emailVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email == request.resource.data.requestedEmail
+        && request.resource.data.keys().hasOnly(['guestId', 'fullName', 'requestedEmail', 'status', 'createdAt'])
         && request.resource.data.guestId is string
         && request.resource.data.guestId.size() > 0
         && request.resource.data.fullName is string
@@ -110,20 +116,18 @@ service cloud.firestore {
         && isValidEmail(request.resource.data.requestedEmail)
         && exists(/databases/$(database)/documents/guests/$(request.resource.data.guestId))
         && get(/databases/$(database)/documents/guests/$(request.resource.data.guestId)).data.status == 'active'
-        && get(/databases/$(database)/documents/guests/$(request.resource.data.guestId)).data.fullName.lower() == request.resource.data.fullName.lower()
-        && get(/databases/$(database)/documents/guests/$(request.resource.data.guestId)).data.email.lower() != request.resource.data.requestedEmail.lower()
+        && get(/databases/$(database)/documents/guests/$(request.resource.data.guestId)).data.fullName == request.resource.data.fullName
+        && get(/databases/$(database)/documents/guests/$(request.resource.data.guestId)).data.email != request.resource.data.requestedEmail
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt == request.time;
-      allow read, update, delete: if isAdmin();
+      allow update, delete: if isAdmin();
     }
 
     match /admin_users/{userId} {
       // Admin dashboard users
       allow get: if isAdmin() || (signedIn() && request.auth.uid == userId);
       allow list: if isAdmin();
-      // Only the primary admin can create/promote others
-      allow create, update: if isAllowedAdminEmail() || isAdmin(); 
-      allow delete: if false;
+      allow create, update, delete: if false;
     }
   }
 }

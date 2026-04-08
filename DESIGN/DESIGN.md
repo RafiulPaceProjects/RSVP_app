@@ -1,82 +1,88 @@
-# Design System Specification: High-End Editorial
+# Design System
 
-## 1. Overview & Creative North Star: "The Digital Curator"
-The Creative North Star for this design system is **The Digital Curator**. This direction moves away from the "app-like" density of traditional SaaS and toward the intentionality of a high-end print magazine. 
+This project’s visual system is defined in `src/app/globals.css` and applied through the app shell in `src/app/layout.tsx`.
 
-To break the "template" look, we employ **Asymmetric Breathing Room**. Rather than perfectly centered grids, we use generous, offset whitespace and overlapping typography to create a sense of movement. This system rejects the rigid "box-in-a-box" layout in favor of layered, tonal surfaces that feel like fine stationery or architectural glass.
+## Brand Direction
 
----
+Tinds uses a calm, premium RSVP interface. The current codebase favors:
 
-## 2. Colors & Surface Philosophy
-The palette is rooted in a "Warm Neutral" foundation, punctuated by a high-chroma Primary Red that acts as a surgical strike of attention.
+- compact card layouts
+- strong hierarchy with minimal decoration
+- warm surfaces instead of stark white panels
+- red used only for the primary action in a view
 
-### Tonal Hierarchy
-*   **Primary Brand Red (#ED2E24):** Used exclusively for high-intent actions and critical brand markers. It is the "red pen" of the editor.
-*   **Surface Hierarchy (Nesting):** Avoid flat layouts. Use the tiered surface tokens to create "physical" depth:
-    *   **Surface:** `#f9f9f9` (The canvas)
-    *   **Surface Container Low:** `#f3f3f3` (Subtle inset sections)
-    *   **Surface Container Lowest:** `#ffffff` (Elevated interactive cards)
-    *   **Surface Container Highest:** `#e2e2e2` (Persistent navigation or utility bars)
+The design should feel editorial and trustworthy, not dashboard-heavy.
 
-### The "No-Line" Rule
-**Explicit Instruction:** Prohibit the use of 1px solid borders for sectioning. Structural boundaries must be defined solely through background color shifts or the "Layering Principle." If a card sits on a `surface`, it should be `surface-container-lowest` (#FFFFFF). The contrast in hex value is the border.
+## Tokens
 
-### The "Glass & Texture" Rule
-To elevate the UI beyond a standard framework, use **Glassmorphism** for floating elements (e.g., headers or dropdowns).
-*   **Token:** `surface-container-lowest` at 85% opacity.
-*   **Effect:** `backdrop-filter: blur(12px)`.
-*   **Signature Texture:** Main CTAs should utilize a subtle 10-degree linear gradient from `primary` (#BC0007) to `primary-container` (#E2251D) to provide a "lit-from-within" professional polish.
+Use the CSS variables and Tailwind theme tokens defined in `src/app/globals.css`:
 
----
+| Token | Value | Purpose |
+|---|---|---|
+| `primary` | `#ED2E24` | Main CTA and brand accent |
+| `primary-hover` | `#D92A21` | Hover state for primary actions |
+| `primary-container` | `#E2251D` | Gradient endpoint for primary buttons |
+| `surface` | `#f9f9f9` | Page background |
+| `surface-container-low` | `#f3f3f3` | Inset sections, inputs, secondary surfaces |
+| `surface-container-lowest` | `#ffffff` | Cards and elevated panels |
+| `surface-container-highest` | `#e2e2e2` | Nav bars, separators, utility surfaces |
+| `on-surface` | `#111111` | Headings and primary text |
+| `on-surface-variant` | `#666666` | Supporting text and metadata |
+| `outline-variant` | `#e7bdb7` | Fallback separator color |
 
-## 3. Typography: Editorial Authority
-The type system pairs the geometric clarity of **Manrope** with the expressive, high-contrast personality of **Epilogue**.
+Font mapping:
 
-*   **Display & Headlines (Epilogue):** These are the "voice" of the media company. Use `display-lg` and `headline-md` with tighter letter-spacing (-0.02em) to mimic premium mastheads.
-*   **Titles & Body (Manrope):** Designed for legibility. `body-lg` (1rem) is the workhorse for editorial content.
-*   **Hierarchy Note:** Use `on-surface` (#111111) for headlines to ensure maximum authority, and `on-surface-variant` (#666666) for secondary metadata to create visual "quiet zones."
+- Display: `Epilogue`
+- Body/UI: `Manrope`
 
----
+## Layout Rules
 
-## 4. Elevation & Depth
-We reject traditional "drop shadows" in favor of **Ambient Tonal Layering**.
+- Widget cards should stay within `max-w-[440px]`
+- The widget is iframe-first and should avoid full-page chrome
+- Admin pages should stay responsive and work on narrow screens
+- Use rounded `xl`/`2xl` surfaces and `shadow-ambient` for elevated panels
+- Prefer surface shifts over heavy borders for separation
 
-*   **The Layering Principle:** Depth is achieved by stacking. A `surface-container-lowest` card placed on a `surface` background creates a natural lift.
-*   **Ambient Shadows:** For floating modals or "active" states, use a "Ghost Shadow": `0px 12px 32px rgba(17, 17, 17, 0.04)`. The shadow color is a highly diluted version of the text color, not a neutral grey.
-*   **The "Ghost Border" Fallback:** If accessibility requires a stroke, use `outline-variant` (#e7bdb7) at 20% opacity. It should be felt, not seen.
+The current code still uses light table separators and some dashed or outlined affordances where function requires them. Keep those as minimal as possible.
 
----
+## Buttons
 
-## 5. Components
+- Primary actions use a linear gradient from `#BC0007` to `#E2251D`
+- Secondary actions use neutral surfaces with `on-surface` text
+- Use `primary` sparingly so it remains the highest-signal element on the screen
 
-### Buttons
-*   **Primary:** High-chroma Red (`#ED2E24`). Height: 48px. Radius: `xl` (1.5rem). No border. Label: `title-sm` (Bold).
-*   **Secondary/Tertiary:** No background. Use `on-surface` text with a "Ghost Border" that appears only on hover.
-*   **Interaction:** On hover, shift from `primary` to `primary-hover` (#D92A21) with a 200ms ease-out transition.
+## Inputs
 
-### Input Fields
-*   **Visual Style:** 48px height. Background: `surface-container-low` (#F3F3F3). 
-*   **Focus State:** Shift background to `#FFFFFF` and add a 1.5px `primary` border. This "pop" mimics a spotlight effect on the active field.
+- Inputs use `surface-container-low`
+- Height is generally `h-12` in the widget and `h-10` to `h-12` in admin forms
+- Focus states use a `primary` ring
 
-### Editorial Cards
-*   **Rules:** Forbid divider lines. Separate content using `spacing-lg` (1.5rem) or by shifting the background of the metadata area to `surface-container-low`.
-*   **Corner Radius:** Consistently use `xl` (1.5rem / 20px) for all media-containing cards to maintain the "Soft Minimal" aesthetic.
+## Motion
 
-### Compact Layout (Iframe-Ready)
-*   **Target Width:** 380px–440px.
-*   **Behavior:** Use "Full-Bleed" imagery where the photo touches the left and right edges, but text content is inset by `24px` to create a high-end margin feel.
+Keep motion light:
 
----
+- simple fade-in for content arrival
+- small spinner states for async work
+- subtle hover transitions only
 
-## 6. Do’s and Don’ts
+Avoid heavy animation or motion that competes with the form flow.
 
-### Do
-*   **Do** use asymmetrical margins. If the left margin is 24px, try a 32px right margin for headline elements to create an editorial "rag."
-*   **Do** use `primary-brand-red` sparingly. It should be the most vibrant thing on the screen; if everything is red, nothing is important.
-*   **Do** leverage `surface-bright` for hover states on white cards to create a "glow" effect.
+## Widget Patterns
 
-### Don't
-*   **Don't** use 1px solid black or dark grey borders. They feel "cheap" and structural.
-*   **Don't** use standard "Material Design" shadows. They are too heavy for this sophisticated aesthetic.
-*   **Don't** use icons as primary navigation without labels. Editorial clarity requires the "written word."
-*   **Don't** use pure black (#000000). Always use `on-surface` (#111111) to maintain a softer, premium ink-on-paper look.
+- Search, verify, RSVP, request-review, and success are implemented as separate route pages
+- Each screen uses the same centered card structure and consistent spacing
+- Results, verification, and success states should remain compact and readable on mobile
+
+## Admin Patterns
+
+- The admin shell uses a flat top nav on `surface-container-highest`
+- Dashboard content is arranged in summary cards plus utility sections
+- Tables alternate `surface` and `surface-container-lowest`
+- Review queues and import/export panels should remain practical and scannable
+
+## Accessibility
+
+- Keep text on `on-surface` or `on-surface-variant`
+- Preserve visible focus rings
+- Do not rely on color alone for state changes
+- Keep primary text readable over the warm surface palette

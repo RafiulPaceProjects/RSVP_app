@@ -1,15 +1,12 @@
 import {
-  collection,
   doc,
   getDoc,
-  getDocs,
-  query,
-  where,
-  limit,
 } from 'firebase/firestore';
-import { db } from './config';
+import { httpsCallable } from 'firebase/functions';
+import { db, functions } from './config';
 import type { Guest } from '@/types/firebase';
 import { getBrowserTestOverrides } from '@/lib/test-overrides';
+import { hashEmailForLookup, normalizeEmail } from './email';
 
 export interface PublicGuestSummary {
   id: string;
@@ -18,7 +15,7 @@ export interface PublicGuestSummary {
 }
 
 export interface GuestVerificationSummary extends PublicGuestSummary {
-  emailHash: string | null;
+  emailHash?: string | null;
 }
 
 export function normalizeName(name: string): string {
@@ -33,26 +30,29 @@ export function normalizeName(name: string): string {
 export async function searchGuests(
   rawQuery: string
 ): Promise<PublicGuestSummary[]> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.searchGuests) {
+    return testOverrides.searchGuests(rawQuery);
+  }
+
   const normalized = normalizeName(rawQuery);
   if (normalized.length < 3) return [];
 
-  const end = normalized + '\uf8ff';
-
-  const q = query(
-    collection(db, 'guest_search_index'),
-    where('status', '==', 'active'),
-    where('normalizedName', '>=', normalized),
-    where('normalizedName', '<=', end),
-    limit(5)
+  const callable = httpsCallable<{ query: string }, { results: PublicGuestSummary[] }>(
+    functions,
+    'publicGuestSearch'
   );
+  const result = await callable({ query: normalized });
+  return Array.isArray(result.data.results) ? result.data.results : [];
+}
 
-  const snap = await getDocs(q);
-
-  return snap.docs.map((d) => ({
-    id: d.id,
-    fullName: d.data().fullName as string,
-    maskedEmail: d.data().maskedEmail as string,
-  }));
+async function fetchPublicGuestSummary(id: string): Promise<PublicGuestSummary | null> {
+  const callable = httpsCallable<{ guestId: string }, { guest: PublicGuestSummary | null }>(
+    functions,
+    'publicGuestVerificationSummary'
+  );
+  const result = await callable({ guestId: id });
+  return result.data.guest;
 }
 
 export async function getPublicGuestById(id: string): Promise<PublicGuestSummary | null> {
@@ -61,16 +61,24 @@ export async function getPublicGuestById(id: string): Promise<PublicGuestSummary
     return testOverrides.getPublicGuestById(id);
   }
 
-  const snap = await getDoc(doc(db, 'guest_search_index', id));
-  if (!snap.exists()) return null;
+  if (testOverrides?.getGuestVerificationSummary) {
+    const guest = await testOverrides.getGuestVerificationSummary(id);
+    if (!guest) return null;
 
-  const data = snap.data();
-  if (data.status !== 'active') return null;
+    return {
+      id: guest.id,
+      fullName: guest.fullName,
+      maskedEmail: guest.maskedEmail,
+    };
+  }
+
+  const guest = await fetchPublicGuestSummary(id);
+  if (!guest) return null;
 
   return {
-    id: snap.id,
-    fullName: data.fullName as string,
-    maskedEmail: data.maskedEmail as string,
+    id: guest.id,
+    fullName: guest.fullName,
+    maskedEmail: guest.maskedEmail,
   };
 }
 
@@ -82,18 +90,44 @@ export async function getGuestVerificationSummary(
     return testOverrides.getGuestVerificationSummary(id);
   }
 
-  const snap = await getDoc(doc(db, 'guest_search_index', id));
-  if (!snap.exists()) return null;
-
-  const data = snap.data();
-  if (data.status !== 'active') return null;
+  const guest = await getPublicGuestById(id);
+  if (!guest) return null;
 
   return {
-    id: snap.id,
-    fullName: data.fullName as string,
-    maskedEmail: data.maskedEmail as string,
-    emailHash: typeof data.emailHash === 'string' ? data.emailHash : null,
+    id: guest.id,
+    fullName: guest.fullName,
+    maskedEmail: guest.maskedEmail,
+    emailHash: null,
   };
+}
+
+export async function verifyGuestInvitationEmail(
+  guestId: string,
+  email: string
+): Promise<boolean> {
+  const testOverrides = getBrowserTestOverrides();
+  if (testOverrides?.verifyGuestInvitationEmail) {
+    return testOverrides.verifyGuestInvitationEmail(guestId, email);
+  }
+
+  if (testOverrides?.getGuestVerificationSummary) {
+    const summary = await testOverrides.getGuestVerificationSummary(guestId);
+    if (!summary?.emailHash) {
+      return false;
+    }
+
+    const normalizedEmail = normalizeEmail(email);
+    const submittedHash = await hashEmailForLookup(normalizedEmail);
+    return submittedHash === summary.emailHash;
+  }
+
+  const normalizedEmail = normalizeEmail(email);
+  const callable = httpsCallable<
+    { guestId: string; email: string },
+    { matches: boolean }
+  >(functions, 'verifyGuestInvitationEmail');
+  const result = await callable({ guestId, email: normalizedEmail });
+  return Boolean(result.data.matches);
 }
 
 /**

@@ -1,6 +1,6 @@
-# AGENTS.md — Tinds RSVP: Orchestrator Agent
+# AGENTS.md - Tinds RSVP: Orchestrator Agent
 
-This file is loaded by the **root/orchestrator agent**. It provides project-wide context and coordinates work across specialized sub-agents.
+This file is loaded by the root/orchestrator agent. It provides project-wide context and coordinates work across specialized sub-agents.
 
 ---
 
@@ -8,7 +8,7 @@ This file is loaded by the **root/orchestrator agent**. It provides project-wide
 
 This project may use a Next.js version with breaking changes across APIs, routing, rendering, and config.
 
-**Before writing or modifying any Next.js code:**
+Before writing or modifying any Next.js code:
 1. Read the relevant guide(s) in `node_modules/next/dist/docs/`
 2. Check conventions in the installed project, not from memory
 3. Do not assume Pages Router, App Router, config shape, server/client boundaries, or caching behavior without verifying locally
@@ -18,7 +18,7 @@ This project may use a Next.js version with breaking changes across APIs, routin
 
 ## Agent Architecture
 
-This project uses a **orchestrator + sub-agent** model. The orchestrator (this file) handles cross-cutting decisions. Specialized sub-agents own individual domains.
+This project uses an orchestrator + sub-agent model. The orchestrator (this file) handles cross-cutting decisions. Specialized sub-agents own individual domains.
 
 ### Sub-Agent Roster
 
@@ -29,24 +29,25 @@ This project uses a **orchestrator + sub-agent** model. The orchestrator (this f
 | `.agents/firebase-agent.md` | Firestore, Auth, Cloud Functions, rules | Data model, queries, backend logic |
 | `.agents/design-agent.md` | Brand tokens, Tailwind config, component styles | Visual design, CSS, design system |
 | `.agents/security-agent.md` | Auth enforcement, Firestore rules, privacy | Security review before any auth or rules changes |
+| `.agents/production-readiness-agent.md` | Release readiness, QA, reliability, observability, ship checklist | Before staging, launch, or any production-readiness audit |
 
 ### Delegation Rules
 
-- **Spawn a sub-agent** when a task is clearly owned by one domain.
-- **Stay in orchestrator** when a task spans multiple domains or requires cross-cutting decisions.
-- **Always read the relevant sub-agent file** before starting domain-specific work, even if not formally spawning.
-- Sub-agents must report back any decision that affects other domains (e.g., a data model change that affects both widget and admin).
+- Spawn a sub-agent when a task is clearly owned by one domain.
+- Stay in orchestrator when a task spans multiple domains or requires cross-cutting decisions.
+- Always read the relevant sub-agent file before starting domain-specific work, even if not formally spawning.
+- Sub-agents must report back any decision that affects other domains, for example a data model change that affects both widget and admin.
 
 ---
 
 ## Project Overview
 
 **Product:** Tinds RSVP Widget + Admin Panel
-**Type:** Focused production RSVP system — not a general event platform.
+**Type:** Focused production RSVP system, not a general event platform.
 
 Two separated surfaces:
-1. **Public RSVP widget** — iframe-embeddable, guest-facing
-2. **Secure admin panel** — internal operations only
+1. Public RSVP widget - iframe-embeddable, guest-facing
+2. Secure admin panel - internal operations only
 
 ---
 
@@ -59,7 +60,7 @@ Two separated surfaces:
 | Auth (guests) | Firebase Email Link Authentication |
 | Auth (admin) | Firebase Email Link Authentication |
 | Hosting | Firebase Hosting |
-| Functions | Cloud Functions (only where needed) |
+| Functions | Cloud Functions only where needed |
 
 ---
 
@@ -68,13 +69,13 @@ Two separated surfaces:
 ```
 src/
   app/
-    widget/          ← Public RSVP widget (iframe surface)
+    widget/
       search/
       verify/
       rsvp/
       request-review/
       success/
-    admin/           ← Admin panel (internal surface)
+    admin/
       login/
       dashboard/
       guests/
@@ -86,20 +87,27 @@ src/
     globals.css
   lib/
     firebase/
-      config.ts      ← Firebase app init
-      auth.ts        ← Guest/admin auth helpers
-      guests.ts      ← Guest read/write operations
-      rsvps.ts       ← RSVP operations
-      requests.ts    ← Unknown signup + email change requests
-      admin.ts       ← Admin-only operations
+      config.ts
+      auth.ts
+      guests.ts
+      rsvps.ts
+      requests.ts
+      admin.ts
+      email.ts
+    admin-ui.ts
+    test-overrides.ts
   types/
-    firebase.ts      ← All shared TypeScript interfaces
-.agents/             ← Sub-agent instruction files
+    firebase.ts
+functions/
+  src/
+  scripts/
+.agents/
   widget-agent.md
   admin-agent.md
   firebase-agent.md
   design-agent.md
   security-agent.md
+  production-readiness-agent.md
 ```
 
 ---
@@ -111,9 +119,9 @@ src/
 {
   id: string
   fullName: string
-  normalizedName: string      // lowercase, trimmed, collapsed spaces
+  normalizedName: string
   email: string
-  maskedEmail: string         // j***@gmail.com
+  maskedEmail: string
   status: 'active' | 'removed'
   rsvpStatus: 'pending' | 'yes' | 'no'
   createdAt: Timestamp
@@ -128,6 +136,7 @@ src/
   fullName: string
   normalizedName: string
   maskedEmail: string
+  emailHash: string | null
   status: 'active' | 'removed'
 }
 ```
@@ -153,7 +162,7 @@ src/
   status: 'pending' | 'approved' | 'denied'
   createdAt: Timestamp
   reviewedAt?: Timestamp
-  reviewedBy?: string         // Admin UID
+  reviewedBy?: string
 }
 ```
 
@@ -163,20 +172,22 @@ src/
   id: string
   guestId: string
   fullName: string
-  oldEmail: string
+  oldEmail?: string
+  currentEmail?: string
   requestedEmail: string
   status: 'pending' | 'approved' | 'denied'
   createdAt: Timestamp
   reviewedAt?: Timestamp
-  reviewedBy?: string         // Admin UID
+  reviewedBy?: string
 }
 ```
 
 ### `admin_users`
 ```ts
 {
-  id: string                  // Firebase UID
+  id: string
   email: string
+  normalizedEmail: string
   role: 'admin'
   isActive: boolean
   createdAt: Timestamp
@@ -195,7 +206,7 @@ src/
 | 4 | Admin auth, dashboard, guest management, RSVP views, review queues |
 | 5 | CSV import/export, admin email notifications, security hardening, polish |
 
-Current status: **Phases 1-4 are substantially implemented in the workspace**.
+Current status: Phases 1-4 are substantially implemented in the workspace.
 Current focus: security alignment, documentation cleanup, and production hardening.
 
 ---
@@ -213,13 +224,14 @@ Current focus: security alignment, documentation cleanup, and production hardeni
 
 ## Hard Constraints
 
-1. Public widget is iframe-first — optimize for embedded performance
+1. Public widget is iframe-first - optimize for embedded performance
 2. Admin panel is web-only, must be mobile-compatible
-3. Use Firebase Email Link auth for guests — no custom OTP
+3. Use Firebase Email Link auth for guests - no custom OTP
 4. Use Firebase Email Link auth for admin
 5. Never expose raw guest emails publicly
 6. Never allow public enumeration of the full guest list
 7. Admin access must be enforced server-side via Firestore rules + auth, not hidden UI
+8. Admin users are seeded out of band; there is no in-app bootstrap route in production
 
 ---
 
@@ -229,5 +241,5 @@ Current focus: security alignment, documentation cleanup, and production hardeni
 - Prefer built-in Firebase capabilities over custom logic
 - Do not add scope not listed above
 - Read installed Next.js docs before writing framework-specific code
-- Protect the guest list aggressively — when in doubt, restrict
+- Protect the guest list aggressively - when in doubt, restrict
 - If a decision is unclear, choose the option that reduces implementation risk

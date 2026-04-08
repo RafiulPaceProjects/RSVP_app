@@ -20,15 +20,15 @@ function StatCard({
 }) {
   const inner = (
     <div
-      className={`bg-surface-container-lowest shadow-ambient rounded-2xl p-6 ${
-        href ? 'hover:shadow-md transition-shadow cursor-pointer' : ''
-      } ${alert && Number(value) > 0 ? 'ring-1 ring-primary' : ''}`}
+      className={`rounded-[1.75rem] bg-surface-container-lowest p-6 shadow-ambient transition-all ${
+        href ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-md' : ''
+      } ${alert && Number(value) > 0 ? 'bg-soft-tint' : ''}`}
     >
-      <p className="font-body text-xs text-on-surface-variant mb-1">{label}</p>
-      <p className="font-display text-3xl font-bold text-on-surface tracking-tight">{value}</p>
-      {sub && <p className="font-body text-xs text-on-surface-variant mt-1">{sub}</p>}
+      <p className="mb-3 font-body text-[11px] uppercase tracking-[0.18em] text-on-surface-variant">{label}</p>
+      <p className="font-display text-3xl font-bold tracking-tight text-on-surface">{value}</p>
+      {sub && <p className="mt-2 font-body text-xs text-on-surface-variant">{sub}</p>}
       {alert && Number(value) > 0 && (
-        <span className="inline-block mt-2 px-2 py-0.5 bg-soft-tint text-primary text-xs font-body font-medium rounded-full">
+        <span className="status-pill mt-4 inline-block px-3 py-1 text-[11px] font-body font-semibold uppercase tracking-[0.18em]">
           Needs review
         </span>
       )}
@@ -71,15 +71,32 @@ export default function DashboardPage() {
   const needsReview = stats.pendingUnknownSignups + stats.pendingEmailChanges;
 
   return (
-    <div>
-      <div className="mb-8">
-        <h1 className="font-display text-2xl font-bold tracking-tight text-on-surface">Dashboard</h1>
-        <p className="font-body text-sm text-on-surface-variant mt-1">
-          Overview of RSVP activity and the admin review queue
+    <div className="space-y-6">
+      <div className="rounded-[2rem] bg-surface-container-lowest p-6 shadow-ambient md:p-8">
+        <div className="status-pill mb-4 inline-flex px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em]">
+          Admin overview
+        </div>
+        <h1 className="font-display text-3xl font-bold tracking-tight text-on-surface">Dashboard</h1>
+        <p className="mt-2 max-w-2xl font-body text-sm leading-relaxed text-on-surface-variant">
+          Track responses, review requests, and keep the guest list current.
         </p>
+        <div className="mt-6 grid gap-3 sm:grid-cols-3">
+          <div className="rounded-2xl bg-surface px-4 py-3">
+            <p className="text-[11px] font-body uppercase tracking-[0.18em] text-on-surface-variant">Response rate</p>
+            <p className="mt-2 font-display text-2xl font-bold tracking-tight text-on-surface">{rsvpPct}%</p>
+          </div>
+          <div className="rounded-2xl bg-surface px-4 py-3">
+            <p className="text-[11px] font-body uppercase tracking-[0.18em] text-on-surface-variant">Pending RSVPs</p>
+            <p className="mt-2 font-display text-2xl font-bold tracking-tight text-on-surface">{pendingRsvps}</p>
+          </div>
+          <div className="rounded-2xl bg-surface px-4 py-3">
+            <p className="text-[11px] font-body uppercase tracking-[0.18em] text-on-surface-variant">Open queue</p>
+            <p className="mt-2 font-display text-2xl font-bold tracking-tight text-on-surface">{needsReview}</p>
+          </div>
+        </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <StatCard label="Total guests" value={stats.totalGuests} href="/admin/guests" />
         <StatCard
           label="RSVPs received"
@@ -91,13 +108,13 @@ export default function DashboardPage() {
         <StatCard label="Not attending (No)" value={stats.noCount} href="/admin/rsvps" />
         <StatCard label="Pending RSVP" value={pendingRsvps} href="/admin/rsvps" />
         <StatCard
-          label="Unknown signup requests"
+          label="Invitation review requests"
           value={stats.pendingUnknownSignups}
           href="/admin/unknown-signups"
           alert
         />
         <StatCard
-          label="Email change requests"
+          label="Email update requests"
           value={stats.pendingEmailChanges}
           href="/admin/email-change-requests"
           alert
@@ -105,45 +122,45 @@ export default function DashboardPage() {
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <section className="rounded-2xl bg-surface-container-lowest p-6 shadow-ambient">
-          <h2 className="font-display text-lg font-bold tracking-tight text-on-surface mb-2">How data moves</h2>
+        <section className="rounded-[1.75rem] bg-surface-container-lowest p-6 shadow-ambient">
+          <h2 className="mb-2 font-display text-lg font-bold tracking-tight text-on-surface">How data moves</h2>
           <div className="space-y-3 font-body text-sm text-on-surface-variant">
-            <p>Guests live in the guest list, and their RSVP status rolls up into the RSVP screen and the stats above.</p>
-            <p>Unknown signup requests can be approved into new guest records, which then appear in Guests and become searchable in the widget.</p>
-            <p>Email change requests update the guest record, which also updates the public masked-email search index used by the widget.</p>
+            <p>Your guest list is the source of truth, and RSVP status rolls up into the RSVP view and summary cards above.</p>
+            <p>Review requests can be approved into new guest records, which then become searchable in the RSVP widget.</p>
+            <p>Email update requests change the guest record and refresh the masked email shown in the public search flow.</p>
           </div>
         </section>
 
-        <section className="rounded-2xl bg-surface-container-lowest p-6 shadow-ambient">
-          <h2 className="font-display text-lg font-bold tracking-tight text-on-surface mb-2">Next actions</h2>
+        <section className="rounded-[1.75rem] bg-surface-container-lowest p-6 shadow-ambient">
+          <h2 className="mb-4 font-display text-lg font-bold tracking-tight text-on-surface">Next actions</h2>
           <div className="space-y-3">
             <Link
               href="/admin/rsvps"
-              className="block rounded-xl bg-surface px-4 py-3 font-body text-sm text-on-surface transition-colors hover:bg-surface-container-highest"
+              className="block rounded-2xl bg-surface px-4 py-3 font-body text-sm text-on-surface transition-colors hover:bg-surface-container-highest"
             >
-              Review RSVP coverage
+              Check RSVP coverage
               <span className="block text-xs text-on-surface-variant mt-1">
                 {pendingRsvps} guests still have a pending response.
               </span>
             </Link>
             <Link
               href={needsReview > 0 ? '/admin/unknown-signups' : '/admin/guests'}
-              className="block rounded-xl bg-surface px-4 py-3 font-body text-sm text-on-surface transition-colors hover:bg-surface-container-highest"
+              className="block rounded-2xl bg-surface px-4 py-3 font-body text-sm text-on-surface transition-colors hover:bg-surface-container-highest"
             >
               Work the review queue
               <span className="block text-xs text-on-surface-variant mt-1">
                 {needsReview > 0
                   ? `${needsReview} requests are waiting for review.`
-                  : 'No requests are blocked right now.'}
+                  : 'Nothing is waiting for review right now.'}
               </span>
             </Link>
             <Link
               href="/admin/import-export"
-              className="block rounded-xl bg-surface px-4 py-3 font-body text-sm text-on-surface transition-colors hover:bg-surface-container-highest"
+              className="block rounded-2xl bg-surface px-4 py-3 font-body text-sm text-on-surface transition-colors hover:bg-surface-container-highest"
             >
               Import or export guest data
               <span className="block text-xs text-on-surface-variant mt-1">
-                Use CSV to bulk load invites or download the latest state.
+                Use CSV to bulk add invitations or download the latest list.
               </span>
             </Link>
           </div>

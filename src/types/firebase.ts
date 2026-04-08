@@ -1,3 +1,13 @@
+export type FirestoreDateValue =
+  | string
+  | {
+      toDate: () => Date;
+    }
+  | {
+      seconds: number;
+      nanoseconds?: number;
+    };
+
 // Represents an invited guest
 export interface Guest {
   id: string; // Document ID
@@ -7,8 +17,8 @@ export interface Guest {
   maskedEmail: string; // e.g. j***@gmail.com
   status: 'active' | 'removed';
   rsvpStatus: 'pending' | 'yes' | 'no';
-  createdAt: string; // ISO String or Firestore Timestamp, simplified as string for now
-  updatedAt: string;
+  createdAt: FirestoreDateValue;
+  updatedAt: FirestoreDateValue;
 }
 
 // Represents an RSVP response
@@ -18,7 +28,7 @@ export interface RSVP {
   fullName: string;
   email: string;
   response: 'yes' | 'no';
-  submittedAt: string;
+  submittedAt: FirestoreDateValue;
 }
 
 // Represents a request by an unknown user trying to RSVP
@@ -27,23 +37,25 @@ export interface UnknownSignupRequest {
   fullName: string;
   email: string;
   status: 'pending' | 'approved' | 'denied';
-  createdAt: string;
-  reviewedAt?: string;
+  createdAt: FirestoreDateValue;
+  reviewedAt?: FirestoreDateValue;
+  reviewedBy?: string; // Admin UID
+}
+
+export interface StoredEmailChangeRequest {
+  id: string;
+  guestId: string;
+  fullName: string;
+  requestedEmail: string;
+  status: 'pending' | 'approved' | 'denied';
+  createdAt: FirestoreDateValue;
+  reviewedAt?: FirestoreDateValue;
   reviewedBy?: string; // Admin UID
 }
 
 // Represents a request by a guest to fix an incorrect email
-export interface EmailChangeRequest {
-  id: string;
-  guestId: string;
-  fullName: string;
-  oldEmail?: string;
+export interface EmailChangeRequest extends StoredEmailChangeRequest {
   currentEmail?: string;
-  requestedEmail: string;
-  status: 'pending' | 'approved' | 'denied';
-  createdAt: string;
-  reviewedAt?: string;
-  reviewedBy?: string; // Admin UID
 }
 
 // Represents an Admin user
@@ -53,5 +65,5 @@ export interface AdminUser {
   normalizedEmail?: string;
   role: 'admin';
   isActive: boolean;
-  createdAt: string;
+  createdAt: FirestoreDateValue;
 }

@@ -2,52 +2,31 @@
 
 Focused RSVP system with two surfaces:
 
-- Public widget at `/widget/*` for guest search, verification, and RSVP
-- Internal admin panel at `/admin/*` for guest management and request review
+- Public widget at `/widget/*` for guest search, email verification, RSVP, and request review
+- Internal admin panel at `/admin/*` for guest management and review queues
 
-The app is built with Next.js 16, React 19, Tailwind CSS v4, and Firebase.
+The app uses Next.js 16, React 19, Tailwind CSS v4, and Firebase.
 
-Authentication choices in the current workspace:
+## Current Architecture
 
-- Guests: Firebase Email Link Authentication
-- Admins: Firebase Email Link Authentication with `admin_users` authorization checks
-
-## Workspace status
-
-The workspace is beyond initial scaffolding:
-
-- Widget routes exist for search, verify, RSVP, success, and request review
-- Admin routes exist for login, dashboard, guests, RSVPs, unknown signups, email changes, import/export, and bootstrap
-- Firestore rules and indexes are checked into the repo
-- Hosting is configured for static export through Firebase Hosting
-
-Canonical product and agent guidance lives in [AGENTS.md](/Users/rafiulhaider/go/RSVP%20App/AGENTS.md).
-
-## Architecture
-
-Private guest records live in `guests`.
-
-Public guest search uses `guest_search_index`, a public-safe mirror collection that stores only:
-
-- `fullName`
-- `normalizedName`
-- `maskedEmail`
-- `status`
-
-That split exists so the widget can search invitations without exposing raw guest email addresses from the private `guests` collection.
-
-Admin access is a two-step check:
-
-1. Sign in with Firebase email-link auth
-2. Authorize against `admin_users` by Firebase UID first, with normalized email fallback
+- `src/app/layout.tsx` loads the `Epilogue` and `Manrope` fonts and applies the global theme
+- `src/app/page.tsx` is a client-side fallback that redirects `/` to `/widget/search`
+- `next.config.ts` uses `output: "export"`, so the site is built as a static export
+- `firebase.json` serves the generated `out/` directory, deploys Firebase Functions, and sets the iframe headers for `/widget/**`
+- `src/lib/test-overrides.ts` lets Playwright stub Firebase-dependent flows in-browser
 
 ## Routes
+
+Widget:
 
 - `/widget/search`
 - `/widget/verify`
 - `/widget/rsvp`
 - `/widget/request-review`
 - `/widget/success`
+
+Admin:
+
 - `/admin/login`
 - `/admin/dashboard`
 - `/admin/guests`
@@ -55,46 +34,155 @@ Admin access is a two-step check:
 - `/admin/unknown-signups`
 - `/admin/email-change-requests`
 - `/admin/import-export`
-- `/admin/bootstrap`
 
-## Local development
+## Data Flow
 
-Install dependencies and run the dev server:
+Guest records live in `guests`. Public widget search and verification read `guest_search_index` through Firebase callable functions instead of direct Firestore access.
+
+Canonical collections used by the current implementation:
+
+- `guests`
+- `guest_search_index`
+- `rsvps`
+- `unknown_signup_requests`
+- `email_change_requests`
+- `admin_users`
+
+Important behavior:
+
+- Widget search activates after 3 characters and limits results to 5
+- Search returns only `id`, `fullName`, and `maskedEmail`
+- Email verification uses Firebase Email Link auth
+- RSVP submission writes both an RSVP document and the guest `rsvpStatus` in a batch
+- Unknown-user requests are created through a Firebase callable function and reviewed in admin
+- Email-change requests are written from the client after email-link verification and reviewed in admin
+- Admin access is checked with Firebase Auth plus `admin_users` lookup only
+
+## Firebase Notes
+
+- Client SDK config comes from `NEXT_PUBLIC_FIREBASE_*` environment variables
+- Project ID defaults to `tinds-rsvp-d7c32`
+- Firestore rules live in `firestore.rules`
+- Indexes live in `firestore.indexes.json`
+- Firebase callable functions live in `functions/`
+- `guest_search_index` must stay in sync with `guests`; run the verification script before launch and after any bulk guest update
+
+## Local Development
 
 ```bash
 npm install
 npm run dev
 ```
 
-Run checks:
+Useful checks:
 
 ```bash
 npm run lint
+npm run ops:smoke
+npx playwright test
 ```
 
-Open `http://localhost:3000`. The root path redirects to `/widget/search`.
+The Playwright suite covers the widget and admin route structure. It relies on `window.__TEST_OVERRIDES__` to stub Firebase behavior during browser tests.
 
-## Firebase
+## Hosting
 
-This repo expects client SDK config through `NEXT_PUBLIC_FIREBASE_*` variables.
+Firebase Hosting serves the static export from `out/`.
 
-Relevant Firebase files:
+- The root path redirects to `/widget/search`
+- Widget iframe headers are configured in `firebase.json`, not in Next.js route headers
 
-- `firebase.json`
-- `firestore.rules`
-- `firestore.indexes.json`
-- `.firebaserc`
+## Deployment Runbook
 
-Project alias in this workspace currently points to `tinds-rsvp-d7c32`.
+### Required environment and setup
 
-## Hosting model
+- Root app dependencies installed with `npm install`
+- Functions dependencies installed in `functions/` with `npm install`
+- Firebase project selected in `.firebaserc`
+- Admin credentials available for Firebase Admin SDK scripts
+- A staging Firebase project or preview target is available for a pre-production validation pass
 
-Next.js is configured with `output: "export"` in `next.config.ts`, and Firebase Hosting serves the generated `out/` directory.
+### Pre-launch checklist
 
-Widget iframe headers are defined in `firebase.json`, not in Next.js route headers.
+1. Install dependencies and confirm the app builds locally:
 
-## Notes for contributors
+```bash
+npm install
+cd functions && npm install
+npm run lint
+npm run build
+```
 
-- Read the root [AGENTS.md](/Users/rafiulhaider/go/RSVP%20App/AGENTS.md) before making changes.
-- Read the relevant file in `.agents/` before changing widget, admin, Firebase, design, or security-sensitive code.
-- Do not treat this as a generic events platform. Scope is intentionally narrow.
+2. Seed at least one admin user out of band:
+
+```bash
+cd functions
+npm run seed:admin-user -- --uid <firebase_uid> --email <admin_email>
+```
+
+3. Backfill the public guest search index after guest data changes that predate the callable-function rollout:
+
+```bash
+cd functions
+npm run backfill:guest-search-index
+```
+
+4. Verify the guest search index is consistent before deploy:
+
+```bash
+cd functions
+npm run verify:guest-search-index
+```
+
+5. Run local smoke checks from the repo root:
+
+```bash
+npm run lint
+npm run build
+npm run ops:smoke
+npx playwright test tests/widget.spec.ts tests/admin.spec.ts
+```
+
+### Staging validation
+
+Deploy the same build and Firebase config to a staging project first, then validate the real flows with live Firebase services:
+
+1. Open the widget search page and confirm search returns only masked guest data.
+2. Complete guest verification with a real email-link flow.
+3. Submit both RSVP responses and confirm they persist.
+4. Submit an unknown-user request and an email-change request.
+5. Log into the admin panel with a seeded admin account.
+6. Review at least one pending request and confirm the admin write paths work.
+7. Re-run `npm run verify:guest-search-index` against the staging project after any bulk import or backfill.
+
+### Production deploy
+
+1. Deploy in this order:
+
+```bash
+cd functions && npm install
+firebase deploy --only firestore:rules
+firebase deploy --only firestore:indexes
+firebase deploy --only functions
+firebase deploy --only hosting
+```
+
+2. After deploy, verify the public widget and admin panel against production with at least one end-to-end happy path in each surface.
+
+### Rollback notes
+
+- If a Functions deploy fails, do not proceed to hosting until callable endpoints are healthy.
+- If guest search or verification breaks in production, rerun the guest search index verification and backfill scripts first.
+- Admin access is controlled only through `admin_users`; recovery means reseeding or correcting admin documents, not re-enabling an in-app bootstrap route.
+
+## Implementation Notes
+
+- The widget is intentionally iframe-first and keeps a compact centered card layout
+- The admin shell is client-side guarded in `src/app/admin/layout.tsx`; Firestore rules remain the real security boundary
+- Admin users must be seeded out of band before production rollout; there is no in-app bootstrap route
+- CSV export escapes spreadsheet formula prefixes before download
+- `guest_search_index` consistency is operationally important because the public widget and verification flows depend on the mirror staying in sync with `guests`
+
+## Source Docs
+
+- [`AGENTS.md`](/Users/rafiulhaider/go/RSVP%20App/AGENTS.md)
+- [`DESIGN/DESIGN.md`](/Users/rafiulhaider/go/RSVP%20App/DESIGN/DESIGN.md)

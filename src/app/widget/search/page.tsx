@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { searchGuests } from '@/lib/firebase/guests';
 
 type SearchResult = {
@@ -11,16 +11,20 @@ type SearchResult = {
   maskedEmail: string;
 };
 
-export default function SearchPage() {
+function SearchContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [searchQuery, setSearchQuery] = useState('');
   const [results, setResults] = useState<SearchResult[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestSequenceRef = useRef(0);
 
   useEffect(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+    }
 
     if (searchQuery.length < 3) {
       setResults(null);
@@ -29,21 +33,35 @@ export default function SearchPage() {
     }
 
     debounceRef.current = setTimeout(async () => {
+      const requestId = ++requestSequenceRef.current;
       setLoading(true);
       setError(null);
+
       try {
         const data = await searchGuests(searchQuery);
+        if (requestId !== requestSequenceRef.current) {
+          return;
+        }
+
         setResults(data);
       } catch {
+        if (requestId !== requestSequenceRef.current) {
+          return;
+        }
+
         setError('Search failed. Please check your connection and try again.');
         setResults(null);
       } finally {
-        setLoading(false);
+        if (requestId === requestSequenceRef.current) {
+          setLoading(false);
+        }
       }
     }, 300);
 
     return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+      }
     };
   }, [searchQuery]);
 
@@ -55,54 +73,54 @@ export default function SearchPage() {
     !loading && results !== null && results.length === 0 && searchQuery.length >= 3;
   const trimmedQuery = searchQuery.trim();
   const requestReviewHref = `/widget/request-review?type=unknown&name=${encodeURIComponent(trimmedQuery)}`;
+  const reason = searchParams.get('reason');
+  const reasonMessage =
+    reason === 'missing-invitation'
+      ? 'We could not continue because your invitation link was incomplete. Please search for your name again.'
+      : null;
 
   return (
-    <main className="flex justify-center items-start min-h-[100dvh] bg-surface p-4 pt-12">
+    <main className="widget-shell flex min-h-[100dvh] items-start justify-center bg-surface p-4 pt-12">
       <div className="w-full max-w-[440px]">
-        {/* Card */}
-        <div className="bg-surface-container-lowest shadow-ambient rounded-2xl p-8 relative overflow-hidden">
-
-          {/* Header */}
+        <div className="widget-panel p-8">
           <header className="mb-8">
-            <div className="flex items-center gap-2 mb-3">
-              <div className="w-2 h-2 rounded-full bg-primary" />
-              <span className="font-display text-xs font-semibold tracking-widest uppercase text-primary">
+            <div className="mb-3 flex items-center gap-2">
+              <div className="h-2 w-2 rounded-full bg-primary" />
+              <span className="font-display text-xs font-semibold uppercase tracking-widest text-primary">
                 Tinds
               </span>
             </div>
-            <h1 className="font-display text-2xl font-bold tracking-tight text-on-surface mb-1">
+            <h1 className="mb-2 font-display text-2xl font-bold tracking-tight text-on-surface">
               You&apos;re invited.
             </h1>
-            <p className="font-body text-sm text-on-surface-variant">
-              Enter your name to find your invitation and RSVP.
+            <p className="max-w-sm font-body text-sm leading-relaxed text-on-surface-variant">
+              Search for your invitation by name, then confirm your email to RSVP securely.
             </p>
           </header>
 
-          {/* Step indicator */}
-          <div className="flex items-center gap-2 mb-6">
+          <div className="mb-6 flex items-center gap-2">
             <div className="flex items-center gap-1.5">
-              <div className="w-5 h-5 rounded-full bg-primary flex items-center justify-center">
-                <span className="text-white text-[10px] font-bold">1</span>
+              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-primary">
+                <span className="text-[10px] font-bold text-white">1</span>
               </div>
               <span className="text-xs font-body font-medium text-on-surface">Find</span>
             </div>
-            <div className="flex-1 h-px bg-surface-container-highest" />
+            <div className="h-px flex-1 bg-surface-container-highest" />
             <div className="flex items-center gap-1.5">
-              <div className="w-5 h-5 rounded-full bg-surface-container-highest flex items-center justify-center">
-                <span className="text-on-surface-variant text-[10px] font-bold">2</span>
+              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-surface-container-highest">
+                <span className="text-[10px] font-bold text-on-surface-variant">2</span>
               </div>
               <span className="text-xs font-body text-on-surface-variant">Verify</span>
             </div>
-            <div className="flex-1 h-px bg-surface-container-highest" />
+            <div className="h-px flex-1 bg-surface-container-highest" />
             <div className="flex items-center gap-1.5">
-              <div className="w-5 h-5 rounded-full bg-surface-container-highest flex items-center justify-center">
-                <span className="text-on-surface-variant text-[10px] font-bold">3</span>
+              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-surface-container-highest">
+                <span className="text-[10px] font-bold text-on-surface-variant">3</span>
               </div>
               <span className="text-xs font-body text-on-surface-variant">RSVP</span>
             </div>
           </div>
 
-          {/* Search input */}
           <div className="relative mb-4">
             <input
               type="text"
@@ -110,75 +128,77 @@ export default function SearchPage() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               autoFocus
-              className="w-full h-12 bg-surface-container-low rounded-xl px-4 text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-1 focus:ring-primary focus:bg-white transition-colors font-body text-sm"
+              className="h-12 w-full rounded-xl bg-surface-container-low px-4 font-body text-sm text-on-surface transition-colors placeholder:text-on-surface-variant focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary"
             />
             {loading && (
               <div className="absolute right-4 top-1/2 -translate-y-1/2">
-                <div className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+                <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
               </div>
             )}
           </div>
 
-          {/* Results area */}
           <div className="space-y-2">
+            {reasonMessage && (
+              <div className="animate-fade-in rounded-2xl bg-soft-tint p-4 text-center text-sm font-body text-on-surface">
+                {reasonMessage}
+              </div>
+            )}
 
-            {/* Pre-threshold hint */}
             {searchQuery.length > 0 && searchQuery.length < 3 && (
-              <p className="text-center text-xs text-on-surface-variant py-2">
-                Keep typing — search starts after 3 characters
+              <p className="py-2 text-center text-xs text-on-surface-variant">
+                Keep typing. Search starts after 3 characters.
               </p>
             )}
 
-            {/* Empty state before typing */}
             {searchQuery.length === 0 && (
-              <p className="text-center text-xs text-on-surface-variant py-2">
-                Start typing your name above
+              <p className="py-2 text-center text-xs text-on-surface-variant">
+                Start by entering the name on your invitation.
               </p>
             )}
 
-            {/* Error */}
             {error && (
-              <div className="bg-soft-tint rounded-xl p-4 text-sm text-on-surface text-center font-body animate-fade-in">
+              <div className="animate-fade-in rounded-2xl bg-soft-tint p-4 text-center text-sm font-body text-on-surface">
                 {error}
               </div>
             )}
 
-            {/* No results */}
             {showNoResults && (
-              <div className="bg-surface-container-low rounded-xl p-6 text-center animate-fade-in">
-                <p className="text-base font-medium text-on-surface font-body mb-1">
-                  We couldn&apos;t find you.
+              <div className="widget-card animate-fade-in p-6 text-center">
+                <div className="status-pill mx-auto mb-4 inline-flex px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em]">
+                  Review available
+                </div>
+                <p className="mb-1 font-body text-base font-medium text-on-surface">
+                  We couldn&apos;t find a matching invitation yet.
                 </p>
-                <p className="text-sm text-on-surface-variant font-body">
-                  No matches found for &ldquo;{searchQuery}&rdquo;
+                <p className="font-body text-sm text-on-surface-variant">
+                  No invitation matched &ldquo;{searchQuery}&rdquo;.
                 </p>
                 <Link
                   href={requestReviewHref}
-                  className="mt-4 inline-flex items-center justify-center px-6 h-10 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-primary-hover transition-colors"
+                  className="primary-button mt-5 inline-flex h-10 items-center justify-center rounded-xl px-6 text-sm font-semibold text-white transition-opacity hover:opacity-95"
                 >
-                  Request a review
+                  Ask us to review it
                 </Link>
               </div>
             )}
 
-            {/* Results dropdown */}
             {results && results.length > 0 && (
-              <div className="space-y-2 animate-fade-in">
+              <div className="animate-fade-in space-y-2">
                 {results.map((guest) => (
                   <button
                     key={guest.id}
                     onClick={() => handleSelect(guest)}
-                    className="w-full p-4 bg-surface-container-low rounded-xl flex items-center justify-between hover:bg-surface-container-highest transition-colors group text-left shadow-sm border border-transparent hover:border-outline-variant/10"
+                    className="widget-card group flex w-full items-center justify-between p-4 text-left transition-colors hover:bg-surface-container-highest"
                   >
                     <div>
-                      <div className="font-body font-medium text-on-surface text-sm">
+                      <div className="font-body text-sm font-medium text-on-surface">
                         {guest.fullName}
                       </div>
-                      <div className="font-body text-xs text-on-surface-variant mt-0.5">
+                      <div className="mt-0.5 font-body text-xs text-on-surface-variant">
                         {guest.maskedEmail}
                       </div>
                     </div>
-                    <span className="text-primary text-xs font-semibold font-body group-hover:translate-x-0.5 transition-transform flex items-center gap-1">
+                    <span className="flex items-center gap-1 font-body text-xs font-semibold text-primary transition-transform group-hover:translate-x-0.5">
                       Select <span>→</span>
                     </span>
                   </button>
@@ -187,31 +207,36 @@ export default function SearchPage() {
             )}
           </div>
 
-          {/* Footer */}
-          <div className="mt-8 pt-5 border-t border-surface-container-highest">
+          <div className="mt-8 pt-5">
+            <div className="section-rule mb-5 h-px w-full" />
             {!showNoResults && (
-              <p className="font-body text-xs text-on-surface-variant text-center mb-4">
-                Can&apos;t find your name?{' '}
+              <p className="mb-4 text-center font-body text-xs text-on-surface-variant">
+                Need help finding your invitation?{' '}
                 <Link
                   href={requestReviewHref}
-                  className="text-primary font-bold hover:underline transition-all"
+                  className="font-bold text-primary transition-all hover:underline"
                 >
-                  Request a review
+                  Request a manual review
                 </Link>
               </p>
             )}
-            <p className="font-body text-[12px] text-on-surface-variant text-center flex flex-col items-center gap-1">
-              <span>Need internal access?</span>
-              <Link
-                href="/admin/login?from=widget"
-                className="text-primary font-semibold hover:text-primary-hover transition-colors px-4 py-1.5 rounded-lg bg-surface hover:bg-surface-container-low border border-outline-variant/10"
-              >
-                Admin sign in
-              </Link>
-            </p>
           </div>
         </div>
       </div>
     </main>
+  );
+}
+
+export default function SearchPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="flex min-h-[100dvh] items-center justify-center bg-surface">
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        </main>
+      }
+    >
+      <SearchContent />
+    </Suspense>
   );
 }

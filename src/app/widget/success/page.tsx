@@ -12,9 +12,9 @@ function SuccessContent() {
   const isYes = response === 'yes';
 
   return (
-    <main className="flex justify-center items-start min-h-[100dvh] bg-surface p-4 pt-12">
+    <main className="widget-shell flex min-h-[100dvh] items-start justify-center bg-surface p-4 pt-12">
       <div className="w-full max-w-[440px]">
-        <div className="bg-surface-container-lowest shadow-ambient rounded-2xl p-8 text-center">
+        <div className="widget-panel p-8 text-center">
 
           {/* Brand mark */}
           <div className="flex items-center justify-center gap-2 mb-8">
@@ -26,7 +26,7 @@ function SuccessContent() {
 
           {/* Icon */}
           <div
-            className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-6 ${
+            className={`mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-full ${
               isYes ? 'bg-soft-tint' : 'bg-surface-container-low'
             }`}
           >
@@ -47,7 +47,7 @@ function SuccessContent() {
 
           {/* Confirmation badge */}
           <div
-            className={`rounded-xl p-4 mb-8 ${
+            className={`mb-8 rounded-2xl p-4 ${
               isYes ? 'bg-soft-tint' : 'bg-surface-container-low'
             }`}
           >
@@ -56,6 +56,7 @@ function SuccessContent() {
           </div>
 
           {/* Footer note */}
+          <div className="section-rule mb-5 h-px w-full" />
           <p className="font-body text-xs text-on-surface-variant">
             Need to change your response or review another invitation?{' '}
             <Link
