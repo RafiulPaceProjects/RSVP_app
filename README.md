@@ -74,6 +74,18 @@ npm install
 npm run dev
 ```
 
+To run the app against local Firebase emulators, start the emulators in a separate terminal and enable emulator mode for the browser app:
+
+```bash
+NEXT_PUBLIC_USE_FIREBASE_EMULATORS=true \
+	NEXT_PUBLIC_FIREBASE_PROJECT_ID=demo-tinds-rsvp \
+	npm run dev
+
+firebase emulators:start --config firebase.json --project demo-tinds-rsvp --only auth,firestore,functions
+```
+
+The app connects to the local Firestore, Functions, and Auth emulators when `NEXT_PUBLIC_USE_FIREBASE_EMULATORS=true` is set.
+
 Useful checks:
 
 ```bash
