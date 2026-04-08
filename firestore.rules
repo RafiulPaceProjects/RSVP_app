@@ -49,6 +49,21 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/guests/$(guestId)).data.email == request.auth.token.email;
     }
 
+    function isValidRsvpSubmission(guestId) {
+      return emailVerified()
+        && request.auth.token.email is string
+        && request.resource.data.keys().hasOnly(['guestId', 'fullName', 'email', 'response', 'submittedAt'])
+        && request.resource.data.guestId is string
+        && request.resource.data.guestId == guestId
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 1
+        && request.resource.data.fullName.size() <= 200
+        && request.resource.data.email == request.auth.token.email
+        && guestMatchesAuth(guestId)
+        && request.resource.data.response in ['yes', 'no']
+        && request.resource.data.submittedAt == request.time;
+    }
+
     // ─── Collections ──────────────────────────────────────────────────────────
 
     match /guest_search_index/{guestId} {
@@ -75,12 +90,12 @@ service cloud.firestore {
 
     match /rsvps/{rsvpId} {
       // Guest-submitted RSVP responses
-      allow create: if emailVerified()
-        && request.resource.data.guestId is string
-        && request.resource.data.email == request.auth.token.email
-        && guestMatchesAuth(request.resource.data.guestId)
-        && request.resource.data.keys().hasAll(['guestId', 'fullName', 'email', 'response', 'submittedAt'])
-        && request.resource.data.submittedAt == request.time;
+      allow create: if isValidRsvpSubmission(rsvpId);
+      allow update: if isValidRsvpSubmission(rsvpId)
+        && resource.data.guestId == request.resource.data.guestId
+        && resource.data.fullName == request.resource.data.fullName
+        && resource.data.email == request.resource.data.email
+        && resource.data.response == request.resource.data.response;
       allow read, update, delete: if isAdmin();
     }
 

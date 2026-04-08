@@ -126,7 +126,7 @@ test('non-admin users cannot read admin-only collections', async () => {
 
   await assertFails(getDoc(doc(db, 'admin_users', 'admin-1')));
   await assertFails(getDoc(doc(db, 'unknown_signup_requests', 'request-1')));
-  await assertFails(getDoc(doc(db, 'rsvps', 'rsvp-1')));
+  await assertFails(getDoc(doc(db, 'rsvps', 'guest-1')));
 });
 
 test('guest can create an RSVP only for their own verified email', async () => {
@@ -135,8 +135,10 @@ test('guest can create an RSVP only for their own verified email', async () => {
     email_verified: true,
   }).firestore();
 
+  const rsvpDoc = doc(db, 'rsvps', 'guest-1');
+
   await assertSucceeds(
-    setDoc(doc(db, 'rsvps', 'rsvp-1'), {
+    setDoc(rsvpDoc, {
       guestId: 'guest-1',
       fullName: 'Jane Smith',
       email: 'jane@example.com',
@@ -149,6 +151,35 @@ test('guest can create an RSVP only for their own verified email', async () => {
     updateDoc(doc(db, 'guests', 'guest-1'), {
       rsvpStatus: 'yes',
       updatedAt: serverTimestamp(),
+    })
+  );
+});
+
+test('guest can retry the same RSVP submission idempotently', async () => {
+  const db = testEnv.authenticatedContext('guest-1', {
+    email: 'jane@example.com',
+    email_verified: true,
+  }).firestore();
+
+  const rsvpDoc = doc(db, 'rsvps', 'guest-1');
+
+  await assertSucceeds(
+    setDoc(rsvpDoc, {
+      guestId: 'guest-1',
+      fullName: 'Jane Smith',
+      email: 'jane@example.com',
+      response: 'yes',
+      submittedAt: serverTimestamp(),
+    })
+  );
+
+  await assertSucceeds(
+    setDoc(rsvpDoc, {
+      guestId: 'guest-1',
+      fullName: 'Jane Smith',
+      email: 'jane@example.com',
+      response: 'yes',
+      submittedAt: serverTimestamp(),
     })
   );
 });

@@ -1,5 +1,4 @@
 import {
-  collection,
   doc,
   writeBatch,
   serverTimestamp,
@@ -30,8 +29,8 @@ export async function submitRSVP(
 
   const batch = writeBatch(db);
 
-  // Create RSVP record
-  const rsvpRef = doc(collection(db, 'rsvps'));
+  // Use a deterministic RSVP document so retries overwrite the same record.
+  const rsvpRef = doc(db, 'rsvps', guestId);
   batch.set(rsvpRef, {
     guestId,
     fullName,
