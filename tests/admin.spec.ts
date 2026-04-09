@@ -134,7 +134,7 @@ test.describe('Admin – Unknown signups', () => {
     await page.addInitScript(() => {
       const state: {
         requests: UnknownSignupRequest[];
-        approvedIds: string[];
+        approvedCalls: Array<{ requestId: string; adminUid: string }>;
         deniedIds: string[];
       } = {
         requests: [
@@ -154,15 +154,15 @@ test.describe('Admin – Unknown signups', () => {
             reviewedAt: '2026-03-19T12:00:00.000Z',
           },
         ],
-        approvedIds: [] as string[],
+        approvedCalls: [] as Array<{ requestId: string; adminUid: string }>,
         deniedIds: [] as string[],
       };
 
       window.__TEST_OVERRIDES__ = {
         ...window.__TEST_OVERRIDES__,
         listUnknownSignupRequests: async () => state.requests,
-        approveUnknownSignup: async (requestId: string) => {
-          state.approvedIds.push(requestId);
+        approveUnknownSignup: async (requestId: string, adminUid: string) => {
+          state.approvedCalls.push({ requestId, adminUid });
           state.requests = state.requests.map((request) =>
             request.id === requestId
               ? { ...request, status: 'approved', reviewedAt: '2026-03-21T12:00:00.000Z' }
@@ -188,10 +188,12 @@ test.describe('Admin – Unknown signups', () => {
     await expect(page.getByText('0 waiting for review')).toBeVisible();
     await expect(page.getByRole('cell', { name: 'approved', exact: true })).toHaveCount(2);
 
-    const approvedIds = await page.evaluate(
-      () => (window as Window & { __UNKNOWN_SIGNUP_STATE__?: { approvedIds: string[] } }).__UNKNOWN_SIGNUP_STATE__?.approvedIds
+    const approvedCalls = await page.evaluate(
+      () => (window as Window & {
+        __UNKNOWN_SIGNUP_STATE__?: { approvedCalls: Array<{ requestId: string; adminUid: string }> };
+      }).__UNKNOWN_SIGNUP_STATE__?.approvedCalls
     );
-    expect(approvedIds).toEqual(['req-pending']);
+    expect(approvedCalls).toEqual([{ requestId: 'req-pending', adminUid: 'admin-1' }]);
   });
 });
 
@@ -202,7 +204,7 @@ test.describe('Admin – Email change requests', () => {
       const state: {
         requests: EmailChangeRequest[];
         approvedIds: string[];
-        deniedIds: string[];
+        deniedCalls: Array<{ requestId: string; adminUid: string }>;
       } = {
         requests: [
           {
@@ -226,7 +228,7 @@ test.describe('Admin – Email change requests', () => {
           },
         ],
         approvedIds: [] as string[],
-        deniedIds: [] as string[],
+        deniedCalls: [] as Array<{ requestId: string; adminUid: string }>,
       };
 
       window.__TEST_OVERRIDES__ = {
@@ -235,8 +237,8 @@ test.describe('Admin – Email change requests', () => {
         approveEmailChange: async (requestId: string) => {
           state.approvedIds.push(requestId);
         },
-        denyRequest: async (_collectionName: string, requestId: string) => {
-          state.deniedIds.push(requestId);
+        denyRequest: async (_collectionName: string, requestId: string, adminUid: string) => {
+          state.deniedCalls.push({ requestId, adminUid });
           state.requests = state.requests.map((request) =>
             request.id === requestId
               ? { ...request, status: 'denied', reviewedAt: '2026-03-21T12:00:00.000Z' }
@@ -258,10 +260,12 @@ test.describe('Admin – Email change requests', () => {
     await expect(page.getByText('0 waiting for review')).toBeVisible();
     await expect(page.getByRole('cell', { name: 'denied', exact: true })).toBeVisible();
 
-    const deniedIds = await page.evaluate(
-      () => (window as Window & { __EMAIL_CHANGE_STATE__?: { deniedIds: string[] } }).__EMAIL_CHANGE_STATE__?.deniedIds
+    const deniedCalls = await page.evaluate(
+      () => (window as Window & {
+        __EMAIL_CHANGE_STATE__?: { deniedCalls: Array<{ requestId: string; adminUid: string }> };
+      }).__EMAIL_CHANGE_STATE__?.deniedCalls
     );
-    expect(deniedIds).toEqual(['change-pending']);
+    expect(deniedCalls).toEqual([{ requestId: 'change-pending', adminUid: 'admin-1' }]);
   });
 });
 

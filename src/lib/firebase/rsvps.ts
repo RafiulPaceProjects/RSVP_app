@@ -1,9 +1,5 @@
-import {
-  doc,
-  writeBatch,
-  serverTimestamp,
-} from 'firebase/firestore';
-import { db, auth } from './config';
+import { httpsCallable } from 'firebase/functions';
+import { auth, functions } from './config';
 import { getBrowserTestOverrides } from '@/lib/test-overrides';
 
 /**
@@ -27,24 +23,10 @@ export async function submitRSVP(
   if (!fullName.trim()) throw new Error('Missing guest name');
   if (response !== 'yes' && response !== 'no') throw new Error('Invalid RSVP response');
 
-  const batch = writeBatch(db);
+  const callable = httpsCallable<
+    { guestId: string; response: 'yes' | 'no' },
+    { ok: boolean; alreadyRecorded?: boolean }
+  >(functions, 'submitGuestRsvp');
 
-  // Use a deterministic RSVP document so retries overwrite the same record.
-  const rsvpRef = doc(db, 'rsvps', guestId);
-  batch.set(rsvpRef, {
-    guestId,
-    fullName,
-    email: user.email,
-    response,
-    submittedAt: serverTimestamp(),
-  });
-
-  // Update guest rsvpStatus
-  const guestRef = doc(db, 'guests', guestId);
-  batch.update(guestRef, {
-    rsvpStatus: response,
-    updatedAt: serverTimestamp(),
-  });
-
-  await batch.commit();
+  await callable({ guestId: guestId.trim(), response });
 }

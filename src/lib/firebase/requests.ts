@@ -2,28 +2,19 @@ import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { auth, db, functions } from './config';
 import { getBrowserTestOverrides } from '@/lib/test-overrides';
-import { hashEmailForLookup } from './email';
+import { hashEmailForLookup, normalizeEmail } from './email';
+import {
+  submitEmailChangeRequestInputSchema,
+  submitUnknownSignupRequestInputSchema,
+} from '@domain/index';
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function normalizeEmailInput(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-function validateNameInput(name: string): string {
-  const trimmed = name.trim();
-  if (trimmed.length < 2 || trimmed.length > 200) {
-    throw new Error('INVALID_NAME');
+function mapInputError(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey> }>): Error {
+  const firstPath = issues[0]?.path[0];
+  if (firstPath === 'fullName') {
+    return new Error('INVALID_NAME');
   }
-  return trimmed;
-}
 
-function validateEmailInput(email: string, errorCode: string): string {
-  const normalized = normalizeEmailInput(email);
-  if (!EMAIL_RE.test(normalized)) {
-    throw new Error(errorCode);
-  }
-  return normalized;
+  return new Error('INVALID_EMAIL');
 }
 
 /**
@@ -39,14 +30,16 @@ export async function submitUnknownSignupRequest(
     return testOverrides.submitUnknownSignupRequest(fullName, email);
   }
 
-  const name = validateNameInput(fullName);
-  const mail = validateEmailInput(email, 'INVALID_EMAIL');
+  const parsed = submitUnknownSignupRequestInputSchema.safeParse({ fullName, email });
+  if (!parsed.success) {
+    throw mapInputError(parsed.error.issues);
+  }
 
   const callable = httpsCallable<
     { fullName: string; email: string },
     { ok: boolean }
   >(functions, 'submitUnknownSignupRequest');
-  await callable({ fullName: name, email: mail });
+  await callable(parsed.data);
 }
 
 /**
@@ -63,16 +56,22 @@ export async function submitEmailChangeRequest(
     return testOverrides.submitEmailChangeRequest(guestId, fullName, requestedEmail);
   }
 
-  const name = validateNameInput(fullName);
-  if (!guestId) throw new Error('MISSING_GUEST_ID');
+  const parsed = submitEmailChangeRequestInputSchema.safeParse({
+    guestId,
+    fullName,
+    requestedEmail,
+  });
+  if (!parsed.success) {
+    throw mapInputError(parsed.error.issues);
+  }
 
-  const targetMail = validateEmailInput(requestedEmail, 'INVALID_EMAIL');
+  const { guestId: safeGuestId, fullName: name, requestedEmail: targetMail } = parsed.data;
   const currentUserEmail = auth.currentUser?.email;
-  if (!currentUserEmail || normalizeEmailInput(currentUserEmail) !== targetMail) {
+  if (!currentUserEmail || normalizeEmail(currentUserEmail) !== targetMail) {
     throw new Error('EMAIL_NOT_VERIFIED');
   }
 
-  const requestId = `${guestId}__${await hashEmailForLookup(targetMail)}`;
+  const requestId = `${safeGuestId}__${await hashEmailForLookup(targetMail)}`;
   const requestRef = doc(db, 'email_change_requests', requestId);
   const existing = await getDoc(requestRef);
 
@@ -85,7 +84,7 @@ export async function submitEmailChangeRequest(
   }
 
   await setDoc(requestRef, {
-    guestId,
+    guestId: safeGuestId,
     fullName: name,
     requestedEmail: targetMail,
     status: 'pending',

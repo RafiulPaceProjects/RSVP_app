@@ -1,0 +1,17 @@
+{
+  "name": "@tinds/domain",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./shared/*": "./shared/*.ts",
+    "./guest/*": "./guest/*.ts",
+    "./rsvp/*": "./rsvp/*.ts",
+    "./review-case/*": "./review-case/*.ts",
+    "./admin/*": "./admin/*.ts",
+    "./audit/*": "./audit/*.ts",
+    "./commands/*": "./commands/*.ts",
+    "./queries/*": "./queries/*.ts",
+    "./import/*": "./import/*.ts"
+  }
+}

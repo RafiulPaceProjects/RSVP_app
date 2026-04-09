@@ -7,6 +7,12 @@ import { db, functions } from './config';
 import type { Guest } from '@/types/firebase';
 import { getBrowserTestOverrides } from '@/lib/test-overrides';
 import { hashEmailForLookup, normalizeEmail } from './email';
+import {
+  guestDocumentSchema,
+  guestPublicSummarySchema,
+  searchGuestQueryInputSchema,
+  normalizeName,
+} from '@domain/index';
 
 export interface PublicGuestSummary {
   id: string;
@@ -16,10 +22,6 @@ export interface PublicGuestSummary {
 
 export interface GuestVerificationSummary extends PublicGuestSummary {
   emailHash?: string | null;
-}
-
-export function normalizeName(name: string): string {
-  return name.toLowerCase().trim().replace(/\s+/g, ' ');
 }
 
 /**
@@ -32,18 +34,19 @@ export async function searchGuests(
 ): Promise<PublicGuestSummary[]> {
   const testOverrides = getBrowserTestOverrides();
   if (testOverrides?.searchGuests) {
-    return testOverrides.searchGuests(rawQuery);
+    const result = await testOverrides.searchGuests(rawQuery);
+    return guestPublicSummarySchema.array().parse(result);
   }
 
-  const normalized = normalizeName(rawQuery);
-  if (normalized.length < 3) return [];
+  const parsedQuery = searchGuestQueryInputSchema.safeParse({ query: rawQuery });
+  if (!parsedQuery.success) return [];
 
   const callable = httpsCallable<{ query: string }, { results: PublicGuestSummary[] }>(
     functions,
     'publicGuestSearch'
   );
-  const result = await callable({ query: normalized });
-  return Array.isArray(result.data.results) ? result.data.results : [];
+  const result = await callable({ query: normalizeName(parsedQuery.data.query) });
+  return guestPublicSummarySchema.array().parse(result.data.results);
 }
 
 async function fetchPublicGuestSummary(id: string): Promise<PublicGuestSummary | null> {
@@ -52,7 +55,8 @@ async function fetchPublicGuestSummary(id: string): Promise<PublicGuestSummary |
     'publicGuestVerificationSummary'
   );
   const result = await callable({ guestId: id });
-  return result.data.guest;
+  const parsed = guestPublicSummarySchema.nullable().safeParse(result.data.guest);
+  return parsed.success ? parsed.data : null;
 }
 
 export async function getPublicGuestById(id: string): Promise<PublicGuestSummary | null> {
@@ -65,21 +69,13 @@ export async function getPublicGuestById(id: string): Promise<PublicGuestSummary
     const guest = await testOverrides.getGuestVerificationSummary(id);
     if (!guest) return null;
 
-    return {
-      id: guest.id,
-      fullName: guest.fullName,
-      maskedEmail: guest.maskedEmail,
-    };
+    return guestPublicSummarySchema.parse(guest);
   }
 
   const guest = await fetchPublicGuestSummary(id);
   if (!guest) return null;
 
-  return {
-    id: guest.id,
-    fullName: guest.fullName,
-    maskedEmail: guest.maskedEmail,
-  };
+  return guestPublicSummarySchema.parse(guest);
 }
 
 export async function getGuestVerificationSummary(
@@ -142,5 +138,22 @@ export async function getGuestById(id: string): Promise<Guest | null> {
 
   const snap = await getDoc(doc(db, 'guests', id));
   if (!snap.exists()) return null;
-  return { id: snap.id, ...snap.data() } as Guest;
+  const parsed = guestDocumentSchema.safeParse({ id: snap.id, ...snap.data() });
+  if (!parsed.success) {
+    return null;
+  }
+
+  return {
+    id: parsed.data.id,
+    fullName: parsed.data.fullName,
+    normalizedName: parsed.data.searchableName,
+    email: parsed.data.email,
+    maskedEmail: parsed.data.maskedEmail,
+    status: parsed.data.status,
+    rsvpStatus: parsed.data.verificationStatus === 'verified' ? 'yes' : 'pending',
+    createdAt: parsed.data.invitedAt as Guest['createdAt'],
+    updatedAt: parsed.data.updatedAt as Guest['updatedAt'],
+  };
 }
+
+export { normalizeName };

@@ -1,18 +1,21 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { listAllGuests, listAllRSVPs } from '@/lib/firebase/admin';
 import { formatAdminDate, getActionErrorMessage } from '@/lib/admin-ui';
-
-type RSVPViewRow =
-  | { kind: 'response'; id: string; fullName: string; email: string; status: 'yes' | 'no'; submittedAt: unknown }
-  | { kind: 'pending'; id: string; fullName: string; email: string; status: 'pending'; submittedAt: null };
+import {
+  countPendingAdminRsvps,
+  countRespondedAdminRsvps,
+  filterAdminRsvpRows,
+  loadAdminRsvpRows,
+  type AdminRsvpFilter,
+  type AdminRsvpRow,
+} from '@/lib/services/admin/rsvps';
 
 export default function RSVPsPage() {
-  const [rows, setRows] = useState<RSVPViewRow[]>([]);
+  const [rows, setRows] = useState<AdminRsvpRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'yes' | 'no' | 'pending'>('all');
+  const [filter, setFilter] = useState<AdminRsvpFilter>('all');
   const [search, setSearch] = useState('');
 
   useEffect(() => {
@@ -20,28 +23,7 @@ export default function RSVPsPage() {
       setLoading(true);
       setLoadError(null);
       try {
-        const [guests, rsvps] = await Promise.all([listAllGuests(), listAllRSVPs()]);
-        const activeGuests = guests.filter((guest) => guest.status === 'active');
-        const respondedRows: RSVPViewRow[] = rsvps.map((rsvp) => ({
-          kind: 'response',
-          id: rsvp.id,
-          fullName: rsvp.fullName,
-          email: rsvp.email,
-          status: rsvp.response,
-          submittedAt: rsvp.submittedAt,
-        }));
-        const pendingRows: RSVPViewRow[] = activeGuests
-          .filter((guest) => guest.rsvpStatus === 'pending')
-          .map((guest) => ({
-            kind: 'pending',
-            id: guest.id,
-            fullName: guest.fullName,
-            email: guest.email,
-            status: 'pending',
-            submittedAt: null,
-          }));
-
-        setRows([...respondedRows, ...pendingRows]);
+        setRows(await loadAdminRsvpRows());
       } catch (error) {
         setLoadError(getActionErrorMessage(error, 'Failed to load RSVP data.'));
       } finally {
@@ -52,19 +34,16 @@ export default function RSVPsPage() {
     void load();
   }, []);
 
-  const filtered = rows.filter((row) => {
-    const matchFilter = filter === 'all' || row.status === filter;
-    const q = search.toLowerCase();
-    const matchSearch = !q || row.fullName.toLowerCase().includes(q) || row.email.toLowerCase().includes(q);
-    return matchFilter && matchSearch;
-  });
+  const filtered = filterAdminRsvpRows(rows, filter, search);
+  const respondedCount = countRespondedAdminRsvps(rows);
+  const pendingCount = countPendingAdminRsvps(rows);
 
   return (
     <div>
       <div className="mb-6">
         <h1 className="font-display text-2xl font-bold tracking-tight text-on-surface">RSVPs</h1>
         <p className="font-body text-sm text-on-surface-variant mt-1">
-          {rows.filter((row) => row.status !== 'pending').length} recorded responses, {rows.filter((row) => row.status === 'pending').length} still pending
+          {respondedCount} recorded responses, {pendingCount} still pending
         </p>
       </div>
 

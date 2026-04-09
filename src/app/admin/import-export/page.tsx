@@ -1,78 +1,19 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { importGuests, exportGuestsCSV, exportRSVPsCSV, type ImportResult, type ImportRow } from '@/lib/firebase/admin';
+import type { ImportResult } from '@/lib/firebase/admin';
+import { exportAdminCsv, importGuestCsvFile } from '@/lib/services/admin/import-export';
 
-function downloadCSV(content: string, filename: string) {
-  const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+function downloadTemplateCsv() {
+  const blob = new Blob(['full_name,email\nJane Smith,jane@example.com'], {
+    type: 'text/csv;charset=utf-8;',
+  });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'guest-import-template.csv';
+  anchor.click();
   URL.revokeObjectURL(url);
-}
-
-function parseCSVRecord(text: string): string[][] {
-  const rows: string[][] = [];
-  let currentRow: string[] = [];
-  let currentValue = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i];
-    const next = text[i + 1];
-
-    if (char === '"') {
-      if (inQuotes && next === '"') {
-        currentValue += '"';
-        i += 1;
-      } else {
-        inQuotes = !inQuotes;
-      }
-      continue;
-    }
-
-    if (char === ',' && !inQuotes) {
-      currentRow.push(currentValue);
-      currentValue = '';
-      continue;
-    }
-
-    if ((char === '\n' || char === '\r') && !inQuotes) {
-      if (char === '\r' && next === '\n') {
-        i += 1;
-      }
-      currentRow.push(currentValue);
-      if (currentRow.some((value) => value.trim().length > 0)) {
-        rows.push(currentRow);
-      }
-      currentRow = [];
-      currentValue = '';
-      continue;
-    }
-
-    currentValue += char;
-  }
-
-  currentRow.push(currentValue);
-  if (currentRow.some((value) => value.trim().length > 0)) {
-    rows.push(currentRow);
-  }
-
-  return rows;
-}
-
-function parseCSV(text: string): { headers: string[]; rows: Record<string, string>[] } {
-  const records = parseCSVRecord(text);
-  if (records.length < 2) return { headers: [], rows: [] };
-
-  const headers = records[0].map((header) => header.trim().toLowerCase());
-  const rows = records.slice(1).map((values) =>
-    Object.fromEntries(headers.map((header, index) => [header, values[index] ?? '']))
-  );
-
-  return { headers, rows };
 }
 
 export default function ImportExportPage() {
@@ -95,22 +36,7 @@ export default function ImportExportPage() {
     setImportError(null);
 
     try {
-      const text = await file.text();
-      const { headers, rows } = parseCSV(text);
-
-      if (!headers.includes('full_name') || !headers.includes('email')) {
-        setImportError('CSV must have columns: full_name, email');
-        setImporting(false);
-        return;
-      }
-
-      const importRows: ImportRow[] = rows.map((r) => ({
-        full_name: r['full_name'] || '',
-        email: r['email'] || '',
-      }));
-
-      const res = await importGuests(importRows);
-      setResult(res);
+      setResult(await importGuestCsvFile(file));
     } catch (error) {
       setImportError(
         error instanceof Error ? error.message : 'Failed to process the file. Please try again.'
@@ -126,9 +52,7 @@ export default function ImportExportPage() {
     setExportError(null);
     setExportSuccess(null);
     try {
-      const csv = type === 'guests' ? await exportGuestsCSV() : await exportRSVPsCSV();
-      downloadCSV(csv, `tinds-${type}-${new Date().toISOString().slice(0, 10)}.csv`);
-      setExportSuccess(type === 'guests' ? 'Guest list downloaded.' : 'RSVP export downloaded.');
+      setExportSuccess(await exportAdminCsv(type));
     } catch (error) {
       setExportError(
         error instanceof Error ? error.message : 'Failed to export data. Please try again.'
@@ -228,7 +152,7 @@ export default function ImportExportPage() {
         {/* Template download */}
         <div className="mt-5 pt-4 border-t border-surface-container-highest">
           <button
-            onClick={() => downloadCSV('full_name,email\nJane Smith,jane@example.com', 'guest-import-template.csv')}
+            onClick={downloadTemplateCsv}
             className="font-body text-xs text-on-surface-variant hover:text-on-surface transition-colors"
           >
             Download CSV template →

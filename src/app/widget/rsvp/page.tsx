@@ -2,21 +2,21 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { FirebaseError } from 'firebase/app';
 import Link from 'next/link';
-import { getGuestById, getPublicGuestById } from '@/lib/firebase/guests';
-import { clearVerifiedGuestContext, getVerifiedGuestContext, onUserChanged } from '@/lib/firebase/auth';
-import { submitRSVP } from '@/lib/firebase/rsvps';
 import type { Guest } from '@/types/firebase';
-
-type RSVPState = 'loading' | 'ready' | 'submitting' | 'error';
+import {
+  getWidgetRsvpCorrectionHref,
+  observeWidgetRsvpSession,
+  submitWidgetRsvpResponse,
+  type WidgetRsvpState,
+} from '@/lib/services/widget-rsvp';
 
 function RSVPContent() {
   const router = useRouter();
   const params = useSearchParams();
   const guestId = params.get('guestId');
 
-  const [state, setState] = useState<RSVPState>('loading');
+  const [state, setState] = useState<WidgetRsvpState>('loading');
   const [guest, setGuest] = useState<Guest | null>(null);
   const [correctionGuestName, setCorrectionGuestName] = useState('');
   const [selected, setSelected] = useState<'yes' | 'no' | null>(null);
@@ -29,75 +29,26 @@ function RSVPContent() {
       return;
     }
 
-    // Wait for auth state to settle, then load guest
-    const unsubscribe = onUserChanged(async (user) => {
-      if (!user) {
-        clearVerifiedGuestContext();
+    const unsubscribe = observeWidgetRsvpSession(guestId, (result) => {
+      if (result.kind === 'redirect') {
         setShowCorrectionRequest(false);
-        router.replace(`/widget/verify?guestId=${guestId}&reason=session-expired`);
+        router.replace(result.href);
         return;
       }
 
-      try {
-        const verifiedContext = getVerifiedGuestContext();
-        const normalizedUserEmail = user.email?.toLowerCase() ?? '';
-        if (
-          !verifiedContext ||
-          verifiedContext.guestId !== guestId ||
-          verifiedContext.verifiedEmail !== normalizedUserEmail
-        ) {
-          setShowCorrectionRequest(false);
-          router.replace(`/widget/verify?guestId=${guestId}&reason=session-expired`);
-          return;
-        }
-
-        // Force a fresh token so Firestore rules see the settled email-link auth state.
-        await user.getIdToken(true);
-        const g = await getGuestById(guestId);
-        if (!g || g.status !== 'active') {
-          setShowCorrectionRequest(false);
-          setErrorMessage('This invitation could not be found.');
-          setState('error');
-          return;
-        }
-
-        setGuest(g);
-
-        // Guard: email must match
-        if (user.email?.toLowerCase() !== g.email.toLowerCase()) {
-          setCorrectionGuestName(g.fullName);
-          setErrorMessage('Your verified email does not match this invitation. Please go back and search for your name.');
-          setShowCorrectionRequest(true);
-          setState('error');
-          return;
-        }
-
-        // Already RSVP'd
-        if (g.rsvpStatus !== 'pending') {
-          setSelected(g.rsvpStatus as 'yes' | 'no');
-          setState('ready');
-          return;
-        }
-
-        setState('ready');
-      } catch (error) {
-        if (error instanceof FirebaseError && error.code === 'permission-denied') {
-          try {
-            const summary = await getPublicGuestById(guestId);
-            setCorrectionGuestName(summary?.fullName ?? '');
-          } catch {
-            setCorrectionGuestName('');
-          }
-          setErrorMessage('Your verified email does not match the invitation email on file. Go back and request a correction if needed.');
-          setShowCorrectionRequest(true);
-          setState('error');
-          return;
-        }
-
-        setShowCorrectionRequest(false);
-        setErrorMessage('Failed to load your invitation. Please try again.');
+      if (result.kind === 'error') {
+        setCorrectionGuestName(result.correctionGuestName);
+        setErrorMessage(result.message);
+        setShowCorrectionRequest(result.showCorrectionRequest);
         setState('error');
+        return;
       }
+
+      setGuest(result.guest);
+      setSelected(result.guest.rsvpStatus !== 'pending' ? result.guest.rsvpStatus : null);
+      setErrorMessage(null);
+      setShowCorrectionRequest(false);
+      setState('ready');
     });
 
     return () => unsubscribe();
@@ -113,9 +64,8 @@ function RSVPContent() {
     setShowCorrectionRequest(false);
 
     try {
-      await submitRSVP(guestId, guest.fullName, response);
-      clearVerifiedGuestContext();
-      router.push(`/widget/success?response=${response}&name=${encodeURIComponent(guest.fullName)}`);
+      const result = await submitWidgetRsvpResponse(guestId, guest, response);
+      router.push(result.successHref);
     } catch {
       setErrorMessage('Failed to submit your RSVP. Please try again.');
       setState('ready');
@@ -124,7 +74,10 @@ function RSVPContent() {
 
   const alreadyRSVPd = guest && guest.rsvpStatus !== 'pending';
   const canRequestCorrection = Boolean(guestId && showCorrectionRequest);
-  const correctionHref = `/widget/request-review?type=email-change&guestId=${guestId ?? ''}&name=${encodeURIComponent(guest?.fullName ?? correctionGuestName)}`;
+  const correctionHref = getWidgetRsvpCorrectionHref(
+    guestId ?? '',
+    guest?.fullName ?? correctionGuestName
+  );
 
   return (
     <main className="widget-shell flex min-h-[100dvh] items-start justify-center bg-surface p-4 pt-12">

@@ -9,9 +9,10 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from './config';
-import type { AdminUser } from '@/types/firebase';
 import { getBrowserTestOverrides } from '@/lib/test-overrides';
 import { normalizeEmail } from './email';
+import { adminUserSchema } from '@domain/index';
+import type { AdminUser } from '@/types/firebase';
 
 const EMAIL_STORAGE_KEY = 'tindz_emailForSignIn';
 const GUEST_ID_STORAGE_KEY = 'tindz_guestIdForSignIn';
@@ -111,7 +112,21 @@ export async function getAdminAccess(user: User | null): Promise<AdminAccessResu
   try {
     const uidSnap = await getDoc(doc(db, 'admin_users', user.uid));
     if (uidSnap.exists()) {
-      const adminUser = { id: uidSnap.id, ...uidSnap.data() } as AdminUser;
+      const parsed = adminUserSchema.safeParse({
+        uid: uidSnap.id,
+        ...uidSnap.data(),
+      });
+      if (!parsed.success) {
+        return {
+          allowed: false,
+          adminDocId: uidSnap.id,
+          adminUser: null,
+          normalizedEmail,
+          reason: 'malformed-doc',
+        };
+      }
+
+      const adminUser = parsed.data as unknown as AdminUser;
       const verdict = isAdminRecordAllowed(adminUser, normalizedEmail);
       return {
         allowed: verdict.allowed,

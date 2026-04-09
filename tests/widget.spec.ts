@@ -150,6 +150,24 @@ test.describe('Widget – Verify page', () => {
     await expect(page.getByRole('button', { name: 'Send verification email' })).toBeDisabled();
   });
 
+  test('can render invitation details from the verification-summary override seam', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__TEST_OVERRIDES__ = {
+        getGuestVerificationSummary: async () => ({
+          id: 'guest-1',
+          fullName: 'Jane Smith',
+          maskedEmail: 'j***@example.com',
+          emailHash: 'hash-guest-1',
+        }),
+      };
+    });
+
+    await page.goto('/widget/verify?guestId=guest-1');
+    await expect(page.getByText('Jane Smith')).toBeVisible();
+    await expect(page.locator('p').filter({ hasText: /^j\*\*\*@example\.com$/ }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Send verification email' })).toBeDisabled();
+  });
+
   test('keeps user on verify page when invitation email does not match the masked address', async ({ page }) => {
     await page.addInitScript(() => {
       window.__TEST_OVERRIDES__ = {
@@ -392,6 +410,7 @@ test.describe('Widget – RSVP page', () => {
 
   test('authenticated guest can submit yes RSVP and reach success state', async ({ page }) => {
     await page.addInitScript(() => {
+      const submitCalls: Array<{ guestId: string; fullName: string; response: 'yes' | 'no' }> = [];
       localStorage.setItem(
         'tindz_verifiedGuestContext',
         JSON.stringify({ guestId: 'guest-1', verifiedEmail: 'jane@example.com' })
@@ -414,14 +433,31 @@ test.describe('Widget – RSVP page', () => {
           createdAt: '2026-01-01T00:00:00.000Z',
           updatedAt: '2026-01-01T00:00:00.000Z',
         }),
-        submitRSVP: async () => undefined,
+        submitRSVP: async (guestId: string, fullName: string, response: 'yes' | 'no') => {
+          submitCalls.push({ guestId, fullName, response });
+          (window as Window & { __RSVP_SUBMIT_CALLS__?: typeof submitCalls }).__RSVP_SUBMIT_CALLS__ = submitCalls;
+        },
       };
+      (window as Window & { __RSVP_SUBMIT_CALLS__?: typeof submitCalls }).__RSVP_SUBMIT_CALLS__ = submitCalls;
     });
 
     await page.goto('/widget/rsvp?guestId=guest-1');
     await page.getByRole('button', { name: 'Yes, attending' }).click();
     await expect(page).toHaveURL(/\/widget\/success\?response=yes/, { timeout: 5000 });
     await expect(page.getByText('See you there!')).toBeVisible();
+
+    const submitCalls = await page.evaluate(
+      () => (window as Window & {
+        __RSVP_SUBMIT_CALLS__?: Array<{ guestId: string; fullName: string; response: 'yes' | 'no' }>;
+      }).__RSVP_SUBMIT_CALLS__
+    );
+    expect(submitCalls).toEqual([
+      {
+        guestId: 'guest-1',
+        fullName: 'Jane Smith',
+        response: 'yes',
+      },
+    ]);
   });
 
   test('authenticated guest can submit no RSVP and reach success state', async ({ page }) => {
@@ -724,6 +760,7 @@ test.describe('Widget – Request review page', () => {
 
   test('falls back to manual email entry when email-change verification is opened on another device', async ({ page }) => {
     await page.addInitScript(() => {
+      const submitCalls: Array<{ guestId: string; fullName: string; requestedEmail: string }> = [];
       window.__TEST_OVERRIDES__ = {
         isVerificationLink: () => true,
         getPublicGuestById: async () => ({
@@ -737,8 +774,12 @@ test.describe('Widget – Request review page', () => {
         completeEmailChangeVerificationWithEmail: async () => ({
           email: 'jane.new@example.com',
         }),
-        submitEmailChangeRequest: async () => undefined,
+        submitEmailChangeRequest: async (guestId: string, fullName: string, requestedEmail: string) => {
+          submitCalls.push({ guestId, fullName, requestedEmail });
+          (window as Window & { __EMAIL_CHANGE_SUBMIT_CALLS__?: typeof submitCalls }).__EMAIL_CHANGE_SUBMIT_CALLS__ = submitCalls;
+        },
       };
+      (window as Window & { __EMAIL_CHANGE_SUBMIT_CALLS__?: typeof submitCalls }).__EMAIL_CHANGE_SUBMIT_CALLS__ = submitCalls;
     });
 
     await page.goto('/widget/request-review?type=email-change&guestId=guest-1&oobCode=test-code&mode=signIn');
@@ -748,6 +789,19 @@ test.describe('Widget – Request review page', () => {
 
     await expect(page.getByText('Request received')).toBeVisible();
     await expect(page.getByText('jane.new@example.com')).toBeVisible();
+
+    const submitCalls = await page.evaluate(
+      () => (window as Window & {
+        __EMAIL_CHANGE_SUBMIT_CALLS__?: Array<{ guestId: string; fullName: string; requestedEmail: string }>;
+      }).__EMAIL_CHANGE_SUBMIT_CALLS__
+    );
+    expect(submitCalls).toEqual([
+      {
+        guestId: 'guest-1',
+        fullName: 'Jane Smith',
+        requestedEmail: 'jane.new@example.com',
+      },
+    ]);
   });
 
   test('stays in manual email fallback when the provided email is wrong', async ({ page }) => {

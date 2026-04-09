@@ -72,6 +72,41 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    match /dashboard_metrics/{metricId} {
+      // Derived dashboard projection.
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /review_cases/{caseId} {
+      // Derived review queue projection.
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /audit_logs/{logId} {
+      // Server-only audit trail.
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /outbox_events/{eventId} {
+      // Server-side event queue for notification/log projections.
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /email_delivery_logs/{logId} {
+      // Delivery projection for queued notifications.
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /idempotency_keys/{keyId} {
+      // Internal retry guard for callable commands.
+      allow read, write: if false;
+    }
+
     match /callable_rate_limits/{docId} {
       // Callable-only abuse mitigation state, written via Admin SDK.
       allow read, write: if false;
@@ -82,27 +117,25 @@ service cloud.firestore {
       allow get: if isAdmin() || isGuestSelf();
       allow list: if isAdmin();
       allow create, delete: if isAdmin();
-      allow update: if isAdmin() || (
-        isGuestSelf() && 
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rsvpStatus', 'updatedAt'])
-      );
+      allow update: if isAdmin();
     }
 
     match /rsvps/{rsvpId} {
-      // Guest-submitted RSVP responses
-      allow create: if isValidRsvpSubmission(rsvpId);
-      allow update: if isValidRsvpSubmission(rsvpId)
-        && resource.data.guestId == request.resource.data.guestId
-        && resource.data.fullName == request.resource.data.fullName
-        && resource.data.email == request.resource.data.email
-        && resource.data.response == request.resource.data.response;
-      allow read, update, delete: if isAdmin();
+      // RSVP writes are handled through Cloud Functions to keep guest and RSVP state in sync.
+      allow read, create, update, delete: if isAdmin();
     }
 
     match /unknown_signup_requests/{requestId} {
       // Public creation goes through Cloud Functions.
       allow create: if false;
       allow read, update, delete: if isAdmin();
+    }
+
+    match /import_jobs/{jobId} {
+      // Admin-only import job tracking.
+      allow read: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if false;
     }
 
     match /email_change_requests/{requestId} {

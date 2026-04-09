@@ -3,7 +3,11 @@
 import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
-import { getAdminAccess, onUserChanged, signOut } from '@/lib/firebase/auth';
+import {
+  resolveAdminGuardState,
+  signOutAdmin,
+  subscribeToAdminAuth,
+} from '@/lib/services/admin/auth';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -19,40 +23,36 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       return;
     }
 
-    const unsub = onUserChanged(async (user) => {
-      if (!user) {
+    const unsub = subscribeToAdminAuth(async (user) => {
+      const state = await resolveAdminGuardState(user);
+
+      if (state.status === 'redirect-login') {
         setAdminEmail(null);
+        setAuthError(null);
         setChecking(false);
         router.replace('/admin/login');
         return;
       }
 
-      try {
-        const access = await getAdminAccess(user);
-        if (!access.allowed) {
-          setAdminEmail(null);
-
-          if (access.reason === 'lookup-failed') {
-            setAuthError('We could not verify admin access right now. Check your connection and try again.');
-            setChecking(false);
-            return;
-          }
-
-          setAuthError('Your account does not have admin access. Contact the project owner.');
-          setChecking(false);
-          await signOut();
-          router.replace('/admin/login');
-          return;
-        }
-
-        setAuthError(null);
-        setAdminEmail(access.adminUser?.email ?? user.email ?? null);
-        setChecking(false);
-      } catch {
+      if (state.status === 'retryable-error') {
         setAdminEmail(null);
-        setAuthError('We could not verify admin access right now. Check your connection and try again.');
+        setAuthError(state.message);
         setChecking(false);
+        return;
       }
+
+      if (state.status === 'access-denied') {
+        setAdminEmail(null);
+        setAuthError(state.message);
+        setChecking(false);
+        await signOutAdmin();
+        router.replace('/admin/login');
+        return;
+      }
+
+      setAuthError(null);
+      setAdminEmail(state.adminEmail);
+      setChecking(false);
     });
     return () => unsub();
   }, [router, isLoginPage, retryTick]);
@@ -132,7 +132,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 {adminEmail}
               </span>
             <button
-              onClick={() => signOut().then(() => router.replace('/admin/login'))}
+              onClick={() => signOutAdmin().then(() => router.replace('/admin/login'))}
               className="rounded-full px-3 py-1.5 font-body text-xs text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface"
             >
               Sign out

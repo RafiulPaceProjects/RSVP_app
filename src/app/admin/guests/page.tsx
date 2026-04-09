@@ -1,9 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { listAllGuests, addGuest, removeGuest } from '@/lib/firebase/admin';
 import type { Guest } from '@/types/firebase';
 import { formatAdminDate, getActionErrorMessage } from '@/lib/admin-ui';
+import {
+  countActiveGuests,
+  createAdminGuest,
+  filterAdminGuests,
+  hideAdminGuest,
+  loadAdminGuests,
+} from '@/lib/services/admin/guests';
 
 export default function GuestsPage() {
   const [guests, setGuests] = useState<Guest[]>([]);
@@ -23,8 +29,7 @@ export default function GuestsPage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await listAllGuests();
-      setGuests(data);
+      setGuests(await loadAdminGuests());
     } catch (error) {
       setLoadError(getActionErrorMessage(error, 'Failed to load guests.'));
     } finally {
@@ -34,13 +39,7 @@ export default function GuestsPage() {
 
   useEffect(() => { load(); }, []);
 
-  const filtered = guests.filter((g) => {
-    const q = search.toLowerCase();
-    return (
-      g.fullName.toLowerCase().includes(q) ||
-      g.email.toLowerCase().includes(q)
-    );
-  });
+  const filtered = filterAdminGuests(guests, search);
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -48,7 +47,7 @@ export default function GuestsPage() {
     setAddError(null);
     setActionError(null);
     try {
-      await addGuest(newName, newEmail);
+      await createAdminGuest(newName, newEmail);
       setNewName('');
       setNewEmail('');
       setShowAdd(false);
@@ -65,7 +64,7 @@ export default function GuestsPage() {
     setConfirmRemoveId(null);
     setActionError(null);
     try {
-      await removeGuest(id);
+      await hideAdminGuest(id);
       await load();
     } catch (error) {
       setActionError(getActionErrorMessage(error, 'Failed to remove guest.'));
@@ -89,7 +88,7 @@ export default function GuestsPage() {
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-on-surface">Guests</h1>
           <p className="font-body text-sm text-on-surface-variant mt-1">
-            {guests.filter((g) => g.status === 'active').length} active invitations
+            {countActiveGuests(guests)} active invitations
           </p>
         </div>
         <button

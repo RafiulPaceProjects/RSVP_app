@@ -3,19 +3,20 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { searchGuests } from '@/lib/firebase/guests';
-
-type SearchResult = {
-  id: string;
-  fullName: string;
-  maskedEmail: string;
-};
+import {
+  getUnknownReviewHref,
+  getWidgetSearchReasonMessage,
+  getWidgetVerifyHref,
+  searchWidgetGuests,
+  type WidgetSearchResult,
+  WIDGET_SEARCH_ERROR_MESSAGE,
+} from '@/lib/services/widget-search';
 
 function SearchContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [searchQuery, setSearchQuery] = useState('');
-  const [results, setResults] = useState<SearchResult[] | null>(null);
+  const [results, setResults] = useState<WidgetSearchResult[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -38,7 +39,7 @@ function SearchContent() {
       setError(null);
 
       try {
-        const data = await searchGuests(searchQuery);
+        const data = await searchWidgetGuests(searchQuery);
         if (requestId !== requestSequenceRef.current) {
           return;
         }
@@ -49,7 +50,7 @@ function SearchContent() {
           return;
         }
 
-        setError('Search failed. Please check your connection and try again.');
+        setError(WIDGET_SEARCH_ERROR_MESSAGE);
         setResults(null);
       } finally {
         if (requestId === requestSequenceRef.current) {
@@ -65,19 +66,16 @@ function SearchContent() {
     };
   }, [searchQuery]);
 
-  function handleSelect(guest: SearchResult) {
-    router.push(`/widget/verify?guestId=${guest.id}`);
+  function handleSelect(guest: WidgetSearchResult) {
+    router.push(getWidgetVerifyHref(guest.id));
   }
 
   const showNoResults =
     !loading && results !== null && results.length === 0 && searchQuery.length >= 3;
   const trimmedQuery = searchQuery.trim();
-  const requestReviewHref = `/widget/request-review?type=unknown&name=${encodeURIComponent(trimmedQuery)}`;
+  const requestReviewHref = getUnknownReviewHref(trimmedQuery);
   const reason = searchParams.get('reason');
-  const reasonMessage =
-    reason === 'missing-invitation'
-      ? 'We could not continue because your invitation link was incomplete. Please search for your name again.'
-      : null;
+  const reasonMessage = getWidgetSearchReasonMessage(reason);
 
   return (
     <main className="widget-shell flex min-h-[100dvh] items-start justify-center bg-surface p-4 pt-12">

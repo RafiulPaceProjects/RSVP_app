@@ -1,33 +1,21 @@
 'use client';
 
 import { Suspense, useEffect, useState } from 'react';
-import { FirebaseError } from 'firebase/app';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  getPublicGuestById,
-  verifyGuestInvitationEmail,
   type PublicGuestSummary,
 } from '@/lib/firebase/guests';
-import {
-  completeEmailVerification,
-  completeEmailVerificationWithEmail,
-  clearVerifiedGuestContext,
-  getVerifiedGuestContext,
-  isVerificationLink,
-  setVerifiedGuestContext,
-  sendVerificationEmail,
-} from '@/lib/firebase/auth';
 import { normalizeEmail } from '@/lib/firebase/email';
-
-type VerifyState =
-  | 'loading'
-  | 'idle'
-  | 'sending'
-  | 'sent'
-  | 'completing'
-  | 'email_not_found'
-  | 'error';
+import {
+  completeWidgetVerificationWithManualEmail,
+  getWidgetEmailCorrectionHref,
+  getWidgetVerificationReasonMessage,
+  initializeWidgetVerificationFlow,
+  sendWidgetVerificationLink,
+  syncVerifiedWidgetContext,
+  type WidgetVerifyState,
+} from '@/lib/services/widget-verification';
 
 function StepIndicator() {
   return (
@@ -62,7 +50,7 @@ function VerifyContent() {
   const guestId = params.get('guestId');
   const reason = params.get('reason');
 
-  const [state, setState] = useState<VerifyState>('loading');
+  const [state, setState] = useState<WidgetVerifyState>('loading');
   const [guest, setGuest] = useState<PublicGuestSummary | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [manualEmail, setManualEmail] = useState('');
@@ -70,11 +58,8 @@ function VerifyContent() {
   const [sentToEmail, setSentToEmail] = useState('');
 
   const normalizedVerificationEmail = normalizeEmail(verificationEmail);
-  const correctionHref = `/widget/request-review?type=email-change&guestId=${guestId ?? ''}&name=${encodeURIComponent(guest?.fullName ?? '')}`;
-  const reasonMessage =
-    reason === 'session-expired'
-      ? 'Please verify your email again to continue with your RSVP.'
-      : null;
+  const correctionHref = getWidgetEmailCorrectionHref(guestId ?? '', guest?.fullName ?? '');
+  const reasonMessage = getWidgetVerificationReasonMessage(reason);
 
   function resetToIdle() {
     setState('idle');
@@ -91,182 +76,107 @@ function VerifyContent() {
     router.push('/widget/search');
   }
 
-  async function fetchGuestSummary(id: string) {
-    const summary = await getPublicGuestById(id);
-    if (!summary) {
-      throw new Error('GUEST_NOT_FOUND');
-    }
-
-    setGuest(summary);
-    return summary;
-  }
-
-  async function validateInvitationEmail(email: string) {
-    if (!guest) {
-      setErrorMessage('We could not load your invitation. Please go back and try again.');
-      setState('error');
-      return false;
-    }
-
-    const normalizedEmail = normalizeEmail(email);
-    if (!normalizedEmail) {
-      setErrorMessage('Enter the invitation email address to continue.');
-      return false;
-    }
-
-    const matches = await verifyGuestInvitationEmail(guestId ?? '', normalizedEmail);
-    if (matches) {
-      return true;
-    }
-
-    setErrorMessage('That email does not match the invitation email on file. Request a correction if the invitation email is wrong.');
-    return false;
-  }
-
   useEffect(() => {
-    if (!guestId) {
-      clearVerifiedGuestContext();
-      return;
-    }
-
-    const existingContext = getVerifiedGuestContext();
-    if (existingContext && existingContext.guestId !== guestId) {
-      clearVerifiedGuestContext();
-    }
+    syncVerifiedWidgetContext(guestId);
   }, [guestId]);
 
   useEffect(() => {
-    async function completeVerificationFromLink() {
-      setState('completing');
+    let active = true;
 
-      try {
-        const result = await completeEmailVerification(window.location.href);
-        const id = guestId || new URLSearchParams(window.location.search).get('guestId');
-        if (id) {
-          setVerifiedGuestContext({
-            guestId: id,
-            verifiedEmail: result.email,
-          });
-        }
-        router.replace(`/widget/rsvp?guestId=${id}`);
-      } catch (error) {
-        if (error instanceof Error && error.message === 'EMAIL_NOT_FOUND') {
-          if (guestId) {
-            try {
-              await fetchGuestSummary(guestId);
-            } catch {
-              // Keep going; the manual fallback still renders.
-            }
-          }
-          setState('email_not_found');
-          return;
-        }
-
-        if (
-          error instanceof FirebaseError &&
-          (error.code === 'auth/expired-action-code' || error.code === 'auth/invalid-action-code')
-        ) {
-          setErrorMessage('That sign-in link is no longer valid. Request a new email to keep going.');
-          setState('error');
-          return;
-        }
-
-        setErrorMessage('We could not verify that link. Request a new email and try again.');
-        setState('error');
+    async function initialize() {
+      const result = await initializeWidgetVerificationFlow(guestId, window.location.href);
+      if (!active) {
+        return;
       }
-    }
 
-    async function loadGuestSummary(id: string) {
-      try {
-        await fetchGuestSummary(id);
+      if (result.kind === 'redirect') {
+        router.replace(result.href);
+        return;
+      }
+
+      if (result.kind === 'verified') {
+        router.replace(result.href);
+        return;
+      }
+
+      if (result.kind === 'ready') {
+        setGuest(result.guest);
+        setErrorMessage(null);
         setState('idle');
-      } catch (error) {
-        if (error instanceof Error && error.message === 'GUEST_NOT_FOUND') {
-          setErrorMessage('This invitation could not be found.');
-        } else {
-          setErrorMessage('Failed to load your invitation. Please try again.');
-        }
-        setState('error');
+        return;
       }
+
+      if (result.kind === 'manual-email') {
+        setGuest(result.guest);
+        setErrorMessage(null);
+        setState('email_not_found');
+        return;
+      }
+
+      setGuest(result.guest);
+      setErrorMessage(result.message);
+      setState('error');
     }
 
-    if (!guestId) {
-      router.replace('/widget/search?reason=missing-invitation');
-      return;
-    }
+    void initialize();
 
-    if (isVerificationLink(window.location.href)) {
-      void completeVerificationFromLink();
-      return;
-    }
-
-    void loadGuestSummary(guestId);
+    return () => {
+      active = false;
+    };
   }, [guestId, router]);
 
   async function handleSend() {
     if (!guest || !guestId || !verificationEmail.trim()) return;
     setErrorMessage(null);
 
-    if (!(await validateInvitationEmail(verificationEmail))) {
+    setState('sending');
+    const result = await sendWidgetVerificationLink(guestId, guest, verificationEmail);
+    if (result.ok) {
+      setSentToEmail(result.sentToEmail);
+      setState('sent');
       return;
     }
 
-    setState('sending');
-    try {
-      await sendVerificationEmail(normalizedVerificationEmail, guestId);
-      setSentToEmail(normalizedVerificationEmail);
-      setState('sent');
-    } catch {
-      setErrorMessage('Failed to send the verification email. Please try again.');
-      setState('error');
-    }
+    setErrorMessage(result.message);
+    setState(result.state);
   }
 
   async function handleResend() {
     if (!guest || !guestId || !verificationEmail.trim()) return;
     setErrorMessage(null);
 
-    if (!(await validateInvitationEmail(verificationEmail))) {
-      setState('idle');
+    setState('sending');
+    const result = await sendWidgetVerificationLink(guestId, guest, verificationEmail);
+    if (result.ok) {
+      setSentToEmail(result.sentToEmail);
+      setState('sent');
       return;
     }
 
-    setState('sending');
-    try {
-      await sendVerificationEmail(normalizedVerificationEmail, guestId);
-      setSentToEmail(normalizedVerificationEmail);
-      setState('sent');
-    } catch {
-      setErrorMessage('Failed to resend the email. Please try again.');
-      setState('error');
-    }
+    setErrorMessage(result.message);
+    setState(result.state === 'error' ? 'error' : 'idle');
   }
 
   async function handleManualEmailSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!manualEmail.trim()) return;
+    if (!guestId || !manualEmail.trim()) return;
 
     setErrorMessage(null);
-    if (!(await validateInvitationEmail(manualEmail))) {
-      setState('email_not_found');
+    setState('completing');
+
+    const result = await completeWidgetVerificationWithManualEmail(
+      guestId,
+      guest,
+      manualEmail,
+      window.location.href
+    );
+    if (result.ok) {
+      router.replace(result.href);
       return;
     }
 
-    setState('completing');
-    try {
-      const normalizedEmail = normalizeEmail(manualEmail);
-      await completeEmailVerificationWithEmail(normalizedEmail, window.location.href);
-      if (guestId) {
-        setVerifiedGuestContext({
-          guestId,
-          verifiedEmail: normalizedEmail,
-        });
-      }
-      router.replace(`/widget/rsvp?guestId=${guestId}`);
-    } catch {
-      setErrorMessage('That email didn\'t match. Please use the same email you received the link on.');
-      setState('email_not_found');
-    }
+    setErrorMessage(result.message);
+    setState('email_not_found');
   }
 
   return (

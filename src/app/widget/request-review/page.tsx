@@ -1,34 +1,22 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { FirebaseError } from 'firebase/app';
-import { getPublicGuestById, type PublicGuestSummary } from '@/lib/firebase/guests';
+import type { PublicGuestSummary } from '@/lib/firebase/guests';
 import {
-  completeEmailChangeVerification,
-  completeEmailChangeVerificationWithEmail,
-  isVerificationLink,
-  sendEmailChangeVerificationEmail,
-} from '@/lib/firebase/auth';
-import { normalizeEmail } from '@/lib/firebase/email';
-import { submitUnknownSignupRequest, submitEmailChangeRequest } from '@/lib/firebase/requests';
-
-type RequestType = 'unknown' | 'email-change';
-type FormState =
-  | 'loading'
-  | 'idle'
-  | 'sending-verification'
-  | 'verification-sent'
-  | 'completing-verification'
-  | 'email-not-found'
-  | 'submitting'
-  | 'success'
-  | 'error';
+  completeWidgetEmailChangeVerificationWithManualEmail,
+  getWidgetRequestType,
+  getWidgetReviewRequestErrorMessage,
+  initializeWidgetEmailChangeFlow,
+  startWidgetEmailChangeVerification,
+  submitWidgetUnknownReviewRequest,
+  type WidgetReviewFormState,
+} from '@/lib/services/widget-review-request';
 
 function RequestReviewContent() {
   const params = useSearchParams();
-  const type = (params.get('type') as RequestType) || 'unknown';
+  const type = getWidgetRequestType(params.get('type'));
   const guestId = params.get('guestId') || '';
   const typedGuestName = params.get('name') || '';
 
@@ -37,109 +25,69 @@ function RequestReviewContent() {
   const [email, setEmail] = useState('');
   const [manualEmail, setManualEmail] = useState('');
   const [submittedEmail, setSubmittedEmail] = useState('');
-  const [formState, setFormState] = useState<FormState>(type === 'email-change' ? 'loading' : 'idle');
+  const [formState, setFormState] = useState<WidgetReviewFormState>(
+    type === 'email-change' ? 'loading' : 'idle'
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const isEmailChange = type === 'email-change';
-
-  const getRequestErrorMessage = useCallback((error: unknown): string => {
-    if (!(error instanceof Error)) {
-      return 'Failed to submit your request. Please try again.';
-    }
-
-    switch (error.message) {
-      case 'MISSING_GUEST_ID':
-        return 'We could not tell which invitation you are trying to update. Go back and start from your invitation.';
-      case 'INVALID_NAME':
-        return 'Enter your full name as it appears on the invitation.';
-      case 'INVALID_EMAIL':
-        return 'Enter a valid email address.';
-      case 'EMAIL_NOT_VERIFIED':
-        return 'Verify the new email address before submitting the correction request.';
-      case 'REQUEST_ALREADY_REVIEWED':
-        return 'This email correction request was already reviewed. Use a different email if you still need help.';
-      case 'MISSING_EMAIL_HASH':
-        return 'We couldn’t verify this invitation right now. Please contact support or try again later.';
-      default:
-        return 'Failed to submit your request. Please try again.';
-    }
-  }, []);
-
-  const loadTrustedGuest = useCallback(async (id: string) => {
-    const guest = await getPublicGuestById(id);
-    if (!guest) {
-      throw new Error('GUEST_NOT_FOUND');
-    }
-
-    setTrustedGuest(guest);
-    return guest;
-  }, []);
-
-  const finalizeEmailChangeRequest = useCallback(async (verifiedEmail: string, trusted: PublicGuestSummary) => {
-    setFormState('submitting');
-    setErrorMessage(null);
-
-    try {
-      await submitEmailChangeRequest(trusted.id, trusted.fullName, verifiedEmail);
-      setSubmittedEmail(normalizeEmail(verifiedEmail));
-      setFormState('success');
-    } catch (error) {
-      setErrorMessage(getRequestErrorMessage(error));
-      setFormState('error');
-    }
-  }, [getRequestErrorMessage]);
 
   useEffect(() => {
     if (!isEmailChange) {
       return;
     }
 
-    async function initializeEmailChangeFlow() {
-      if (!guestId) {
-        setErrorMessage('We could not tell which invitation you are trying to update. Go back and start from your invitation.');
+    let active = true;
+
+    async function initialize() {
+      const result = await initializeWidgetEmailChangeFlow(guestId, window.location.href);
+      if (!active) {
+        return;
+      }
+
+      if (result.kind === 'error') {
+        setErrorMessage(result.message);
         setFormState('error');
         return;
       }
 
-      try {
-        const guest = await loadTrustedGuest(guestId);
+      setTrustedGuest(result.trustedGuest);
 
-        if (isVerificationLink(window.location.href)) {
-          setFormState('completing-verification');
-          try {
-            const result = await completeEmailChangeVerification(window.location.href);
-            await finalizeEmailChangeRequest(result.email, guest);
-            return;
-          } catch (error) {
-            if (error instanceof Error && error.message === 'EMAIL_NOT_FOUND') {
-              setFormState('email-not-found');
-              return;
-            }
-
-            if (
-              error instanceof FirebaseError &&
-              (error.code === 'auth/expired-action-code' || error.code === 'auth/invalid-action-code')
-            ) {
-              setErrorMessage('That verification link is no longer valid. Send a new one to continue.');
-              setFormState('error');
-              return;
-            }
-
-            setErrorMessage('We could not verify that email address. Try again.');
-            setFormState('error');
-            return;
-          }
-        }
-
+      if (result.kind === 'ready') {
+        setErrorMessage(null);
         setFormState('idle');
-      } catch {
-        setErrorMessage('This invitation could not be found. Go back and search for your name again.');
-        setFormState('error');
+        return;
       }
+
+      if (result.kind === 'manual-email') {
+        setErrorMessage(null);
+        setFormState('email-not-found');
+        return;
+      }
+
+      if (result.kind === 'success') {
+        setSubmittedEmail(result.submittedEmail);
+        setErrorMessage(null);
+        setFormState('success');
+        return;
+      }
+
+      if (result.kind === 'verification-error') {
+        setTrustedGuest(result.trustedGuest);
+        setSubmittedEmail('');
+        setErrorMessage(result.message);
+        setFormState('error');
+        return;
+      }
+
     }
 
-    void initializeEmailChangeFlow();
-  }, [finalizeEmailChangeRequest, guestId, isEmailChange, loadTrustedGuest]);
+    void initialize();
+
+    return () => {
+      active = false;
+    };
+  }, [guestId, isEmailChange]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -151,20 +99,19 @@ function RequestReviewContent() {
           throw new Error('MISSING_GUEST_ID');
         }
 
-        const normalizedEmail = normalizeEmail(email);
-        setSubmittedEmail(normalizedEmail);
         setFormState('sending-verification');
-        await sendEmailChangeVerificationEmail(normalizedEmail, trustedGuest.id);
+        const result = await startWidgetEmailChangeVerification(trustedGuest, email);
+        setSubmittedEmail(result.submittedEmail);
         setFormState('verification-sent');
         return;
       }
 
       setFormState('submitting');
-      await submitUnknownSignupRequest(fullName, email);
-      setSubmittedEmail(normalizeEmail(email));
+      const result = await submitWidgetUnknownReviewRequest(fullName, email);
+      setSubmittedEmail(result.submittedEmail);
       setFormState('success');
     } catch (error) {
-      setErrorMessage(getRequestErrorMessage(error));
+      setErrorMessage(getWidgetReviewRequestErrorMessage(error));
       setFormState('error');
     }
   }
@@ -179,9 +126,20 @@ function RequestReviewContent() {
     setErrorMessage(null);
 
     try {
-      const result = await completeEmailChangeVerificationWithEmail(manualEmail, window.location.href);
-      await finalizeEmailChangeRequest(result.email, trustedGuest);
-    } catch {
+      const result = await completeWidgetEmailChangeVerificationWithManualEmail(
+        trustedGuest,
+        manualEmail,
+        window.location.href
+      );
+      setSubmittedEmail(result.submittedEmail);
+      setFormState('success');
+    } catch (error) {
+      if (error instanceof Error && error.message === 'REQUEST_ALREADY_REVIEWED') {
+        setErrorMessage(getWidgetReviewRequestErrorMessage(error));
+        setFormState('error');
+        return;
+      }
+
       setErrorMessage('That did not match the email address this link was sent to. Try again.');
       setFormState('email-not-found');
     }
@@ -275,10 +233,14 @@ function RequestReviewContent() {
                     onClick={async () => {
                       setFormState('sending-verification');
                       try {
-                        await sendEmailChangeVerificationEmail(submittedEmail, trustedGuest.id);
+                        const result = await startWidgetEmailChangeVerification(
+                          trustedGuest,
+                          submittedEmail
+                        );
+                        setSubmittedEmail(result.submittedEmail);
                         setFormState('verification-sent');
                       } catch (error) {
-                        setErrorMessage(getRequestErrorMessage(error));
+                        setErrorMessage(getWidgetReviewRequestErrorMessage(error));
                         setFormState('error');
                       }
                     }}

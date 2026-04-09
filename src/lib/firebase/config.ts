@@ -1,4 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 import { connectAuthEmulator, getAuth } from 'firebase/auth';
 import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions } from 'firebase/functions';
@@ -36,6 +37,7 @@ const functions = getFunctions(
 
 const globalForFirebase = globalThis as typeof globalThis & {
   __tindsFirebaseEmulatorsConnected?: boolean;
+  __tindsAppCheckInitialized?: boolean;
 };
 
 if (useEmulators && typeof window !== 'undefined' && !globalForFirebase.__tindsFirebaseEmulatorsConnected) {
@@ -50,6 +52,21 @@ if (useEmulators && typeof window !== 'undefined' && !globalForFirebase.__tindsF
   connectFunctionsEmulator(functions, functionsHost, functionsPort);
   connectAuthEmulator(auth, `http://${authHost}:${authPort}`, { disableWarnings: true });
   globalForFirebase.__tindsFirebaseEmulatorsConnected = true;
+}
+
+const appCheckSiteKey = process.env.NEXT_PUBLIC_FIREBASE_APPCHECK_SITE_KEY?.trim();
+const shouldInitializeAppCheck =
+  typeof window !== 'undefined' &&
+  !useEmulators &&
+  Boolean(appCheckSiteKey) &&
+  !globalForFirebase.__tindsAppCheckInitialized;
+
+if (shouldInitializeAppCheck && appCheckSiteKey) {
+  initializeAppCheck(app, {
+    provider: new ReCaptchaV3Provider(appCheckSiteKey),
+    isTokenAutoRefreshEnabled: true,
+  });
+  globalForFirebase.__tindsAppCheckInitialized = true;
 }
 
 export { app, db, auth, functions };

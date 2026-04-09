@@ -19,7 +19,9 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@domain": ["./packages/domain/index.ts"],
+      "@domain/*": ["./packages/domain/*"]
     }
   },
   "include": [

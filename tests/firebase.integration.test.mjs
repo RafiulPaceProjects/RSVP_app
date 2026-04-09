@@ -8,10 +8,12 @@ import {
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   setDoc,
 } from 'firebase/firestore';
 import { getFirestoreEmulatorConfig } from './firebase-test-utils.mjs';
+import { submitGuestRsvpHandler } from '../functions/src/index.js';
 
 const projectId = 'demo-tinds-rsvp';
 const { host: firestoreHost, port: firestorePort } = getFirestoreEmulatorConfig();
@@ -38,6 +40,32 @@ const publicGuestSearch = httpsCallable(functions, 'publicGuestSearch');
 const publicGuestVerificationSummary = httpsCallable(functions, 'publicGuestVerificationSummary');
 const verifyGuestInvitationEmail = httpsCallable(functions, 'verifyGuestInvitationEmail');
 const submitUnknownSignupRequest = httpsCallable(functions, 'submitUnknownSignupRequest');
+const submitGuestRsvp = httpsCallable(functions, 'submitGuestRsvp');
+
+function createRsvpRequest({
+  guestId = 'guest-1',
+  email = 'jane@example.com',
+  response = 'yes',
+  emailVerified = true,
+} = {}) {
+  return {
+    auth: {
+      uid: guestId,
+      token: {
+        email,
+        email_verified: emailVerified,
+      },
+    },
+    data: {
+      guestId,
+      response,
+    },
+    rawRequest: {
+      headers: {},
+      ip: '127.0.0.1',
+    },
+  };
+}
 
 async function seedFunctionData() {
   await testEnv.clearFirestore();
@@ -129,14 +157,93 @@ test('submitUnknownSignupRequest writes a pending review request', async () => {
     fullName: 'Jamie Guest',
     email: 'jamie@example.com',
   });
+  await submitUnknownSignupRequest({
+    fullName: 'Jamie Guest',
+    email: 'jamie@example.com',
+  });
 
   let snapshot;
+  let idempotencySnapshot;
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     snapshot = await getDocs(collection(db, 'unknown_signup_requests'));
+    idempotencySnapshot = await getDocs(collection(db, 'idempotency_keys'));
   });
 
   assert.equal(snapshot.size, 1);
   assert.equal(snapshot.docs[0].data().fullName, 'Jamie Guest');
   assert.equal(snapshot.docs[0].data().status, 'pending');
+  assert.equal(idempotencySnapshot.size, 1);
+});
+
+test('submitGuestRsvp requires auth when called publicly', async () => {
+  await assert.rejects(
+    () =>
+      submitGuestRsvp({
+        guestId: 'guest-1',
+        response: 'yes',
+      }),
+    /AUTH_REQUIRED|unauthenticated/i
+  );
+});
+
+test('submitGuestRsvp writes the RSVP and guest status for the verified guest', async () => {
+  const request = createRsvpRequest();
+
+  await submitGuestRsvpHandler(request);
+  await submitGuestRsvpHandler(request);
+
+  let guestSnapshot;
+  let rsvpSnapshot;
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    guestSnapshot = await getDoc(doc(db, 'guests', 'guest-1'));
+    rsvpSnapshot = await getDoc(doc(db, 'rsvps', 'guest-1'));
+  });
+
+  assert.equal(guestSnapshot.exists(), true);
+  assert.equal(guestSnapshot.data().rsvpStatus, 'yes');
+  assert.equal(rsvpSnapshot.exists(), true);
+  assert.equal(rsvpSnapshot.data().guestId, 'guest-1');
+  assert.equal(rsvpSnapshot.data().email, 'jane@example.com');
+  assert.equal(rsvpSnapshot.data().response, 'yes');
+});
+
+test('submitGuestRsvp rejects a verified user whose email does not match the guest record', async () => {
+  await assert.rejects(
+    () =>
+      submitGuestRsvpHandler(
+        createRsvpRequest({
+          email: 'wrong@example.com',
+        })
+      ),
+    /EMAIL_MISMATCH/i
+  );
+});
+
+test('submitGuestRsvp rejects a conflicting second response after one is already recorded', async () => {
+  await submitGuestRsvpHandler(createRsvpRequest({ response: 'yes' }));
+
+  await assert.rejects(
+    () =>
+      submitGuestRsvpHandler(
+        createRsvpRequest({
+          response: 'no',
+        })
+      ),
+    /RSVP_ALREADY_RECORDED/i
+  );
+});
+
+test('submitGuestRsvp rejects removed guests', async () => {
+  await assert.rejects(
+    () =>
+      submitGuestRsvpHandler(
+        createRsvpRequest({
+          guestId: 'guest-removed',
+          email: 'removed@example.com',
+        })
+      ),
+    /GUEST_NOT_FOUND/i
+  );
 });

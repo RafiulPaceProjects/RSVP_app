@@ -3,18 +3,26 @@ import {
   doc,
   getDocs,
   getDoc,
+  setDoc,
   query,
   orderBy,
   where,
   serverTimestamp,
   getCountFromServer,
   writeBatch,
+  runTransaction,
 } from 'firebase/firestore';
 import { auth, db } from './config';
 import { getAdminAccess } from './auth';
-import { normalizeName } from './guests';
 import { hashEmailForLookup, maskEmail, normalizeEmail } from './email';
-import type { Guest, RSVP, UnknownSignupRequest, EmailChangeRequest, StoredEmailChangeRequest } from '@/types/firebase';
+import type {
+  Guest,
+  RSVP,
+  UnknownSignupRequest,
+  EmailChangeRequest,
+  StoredEmailChangeRequest,
+  DashboardMetrics,
+} from '@/types/firebase';
 import { getBrowserTestOverrides } from '@/lib/test-overrides';
 
 type FirestoreTimestampLike = {
@@ -22,6 +30,10 @@ type FirestoreTimestampLike = {
 };
 
 type ReviewableStatus = 'pending' | 'approved' | 'denied';
+
+function normalizeName(name: string): string {
+  return name.toLowerCase().trim().replace(/\s+/g, ' ');
+}
 
 function assertPendingStatus(status: unknown, entityName: string): asserts status is 'pending' {
   if (status === 'pending') {
@@ -90,6 +102,28 @@ export async function getDashboardStats(): Promise<DashboardStats> {
   }
 
   await assertAdminFirestoreAccess();
+
+  const metricsSnap = await getDoc(doc(db, 'dashboard_metrics', 'current'));
+  if (metricsSnap.exists()) {
+    const metrics = metricsSnap.data() as Partial<DashboardMetrics>;
+    if (
+      typeof metrics.totalGuests === 'number'
+      && typeof metrics.totalRSVPs === 'number'
+      && typeof metrics.yesCount === 'number'
+      && typeof metrics.noCount === 'number'
+      && typeof metrics.pendingUnknownSignups === 'number'
+      && typeof metrics.pendingEmailChanges === 'number'
+    ) {
+      return {
+        totalGuests: metrics.totalGuests,
+        totalRSVPs: metrics.totalRSVPs,
+        yesCount: metrics.yesCount,
+        noCount: metrics.noCount,
+        pendingUnknownSignups: metrics.pendingUnknownSignups,
+        pendingEmailChanges: metrics.pendingEmailChanges,
+      };
+    }
+  }
 
   // Use getCountFromServer for efficient scaling and lower read costs
   const [guests, yesRsvps, noRsvps, unknownReqs, emailReqs] = await Promise.all([
@@ -228,56 +262,59 @@ export async function approveUnknownSignup(requestId: string, adminUid: string):
   }
 
   await assertAdminFirestoreAccess();
-  const reqSnap = await getDoc(doc(db, 'unknown_signup_requests', requestId));
-  if (!reqSnap.exists()) throw new Error('Request not found');
+  const requestSnap = await getDoc(doc(db, 'unknown_signup_requests', requestId));
+  if (!requestSnap.exists()) {
+    throw new Error('Request not found');
+  }
 
-  const request = { id: reqSnap.id, ...reqSnap.data() } as UnknownSignupRequest;
-  assertPendingStatus(request.status, 'Unknown signup request');
-
-  const fullName = request.fullName.trim();
-  const email = normalizeEmail(request.email);
-  const existingGuest = await findActiveGuestByEmail(email);
+  const request = { id: requestSnap.id, ...requestSnap.data() } as UnknownSignupRequest;
+  const existingGuest = await findActiveGuestByEmail(request.email);
   if (existingGuest) {
     throw new Error('An active guest already exists for this email.');
   }
 
-  const normalizedName = normalizeName(fullName);
-  const maskedEmail = maskEmail(email);
-  const emailHash = await hashEmailForLookup(email);
+  await runTransaction(db, async (transaction) => {
+    const requestRef = doc(db, 'unknown_signup_requests', requestId);
+    const reqSnap = await transaction.get(requestRef);
+    if (!reqSnap.exists()) {
+      throw new Error('Request not found');
+    }
 
-  const batch = writeBatch(db);
+    const request = { id: reqSnap.id, ...reqSnap.data() } as UnknownSignupRequest;
+    assertPendingStatus(request.status, 'Unknown signup request');
 
-  // 1. Create main guest record
-  const guestRef = doc(collection(db, 'guests'));
-  batch.set(guestRef, {
-    fullName,
-    normalizedName,
-    email,
-    maskedEmail,
-    status: 'active',
-    rsvpStatus: 'pending',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+    const fullName = request.fullName.trim();
+    const email = normalizeEmail(request.email);
+    const normalizedName = normalizeName(fullName);
+    const maskedEmail = maskEmail(email);
+    const emailHash = await hashEmailForLookup(email);
+    const guestRef = doc(collection(db, 'guests'));
+
+    transaction.set(guestRef, {
+      fullName,
+      normalizedName,
+      email,
+      maskedEmail,
+      status: 'active',
+      rsvpStatus: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    transaction.set(doc(db, 'guest_search_index', guestRef.id), {
+      fullName,
+      normalizedName,
+      maskedEmail,
+      emailHash,
+      status: 'active',
+    });
+
+    transaction.update(requestRef, {
+      status: 'approved',
+      reviewedAt: serverTimestamp(),
+      reviewedBy: adminUid,
+    });
   });
-
-  // 2. Proactively update search index in the same batch
-  const indexRef = doc(db, 'guest_search_index', guestRef.id);
-  batch.set(indexRef, {
-    fullName,
-    normalizedName,
-    maskedEmail,
-    emailHash,
-    status: 'active',
-  });
-
-  // 3. Update the request status
-  batch.update(doc(db, 'unknown_signup_requests', requestId), {
-    status: 'approved',
-    reviewedAt: serverTimestamp(),
-    reviewedBy: adminUid,
-  });
-
-  await batch.commit();
 }
 
 export async function denyRequest(
@@ -291,26 +328,22 @@ export async function denyRequest(
   }
 
   await assertAdminFirestoreAccess();
-  const requestSnap = await getDoc(doc(db, collectionName, requestId));
-  if (!requestSnap.exists()) {
-    throw new Error('Request not found');
-  }
+  await runTransaction(db, async (transaction) => {
+    const requestRef = doc(db, collectionName, requestId);
+    const requestSnap = await transaction.get(requestRef);
+    if (!requestSnap.exists()) {
+      throw new Error('Request not found');
+    }
 
-  const status = requestSnap.data().status as ReviewableStatus | undefined;
-  assertPendingStatus(status, 'Request');
+    const status = requestSnap.data().status as ReviewableStatus | undefined;
+    assertPendingStatus(status, 'Request');
 
-  await batchUpdate(requestId, collectionName, {
-    status: 'denied',
-    reviewedAt: serverTimestamp(),
-    reviewedBy: adminUid,
+    transaction.update(requestRef, {
+      status: 'denied',
+      reviewedAt: serverTimestamp(),
+      reviewedBy: adminUid,
+    });
   });
-}
-
-// Helper to keep code dry
-async function batchUpdate(id: string, coll: string, data: Record<string, unknown>) {
-  const batch = writeBatch(db);
-  batch.update(doc(db, coll, id), data);
-  await batch.commit();
 }
 
 // ─── Email change requests ────────────────────────────────────────────────────
@@ -346,49 +379,67 @@ export async function approveEmailChange(requestId: string, adminUid: string): P
   }
 
   await assertAdminFirestoreAccess();
-  const reqSnap = await getDoc(doc(db, 'email_change_requests', requestId));
-  if (!reqSnap.exists()) throw new Error('Request not found');
+  const requestSnap = await getDoc(doc(db, 'email_change_requests', requestId));
+  if (!requestSnap.exists()) {
+    throw new Error('Request not found');
+  }
 
-  const request = { id: reqSnap.id, ...reqSnap.data() } as StoredEmailChangeRequest;
-  assertPendingStatus(request.status, 'Email change request');
-
-  const { guestId } = request;
-  const requestedEmail = normalizeEmail(request.requestedEmail);
-  const guestSnap = await getDoc(doc(db, 'guests', guestId));
-  if (!guestSnap.exists()) throw new Error('Guest not found');
-  if (guestSnap.data().status !== 'active') throw new Error('Guest is no longer active');
-
-  const conflictingGuest = await findActiveGuestByEmail(requestedEmail);
-  if (conflictingGuest && conflictingGuest.id !== guestId) {
+  const existingRequest = { id: requestSnap.id, ...requestSnap.data() } as StoredEmailChangeRequest;
+  const conflictingGuest = await findActiveGuestByEmail(existingRequest.requestedEmail);
+  if (conflictingGuest && conflictingGuest.id !== existingRequest.guestId) {
     throw new Error('Another active guest already uses that email.');
   }
 
-  const maskedEmail = maskEmail(requestedEmail);
-  const emailHash = await hashEmailForLookup(requestedEmail);
+  await runTransaction(db, async (transaction) => {
+    const requestRef = doc(db, 'email_change_requests', requestId);
+    const reqSnap = await transaction.get(requestRef);
+    if (!reqSnap.exists()) {
+      throw new Error('Request not found');
+    }
 
-  const batch = writeBatch(db);
+    const request = { id: reqSnap.id, ...reqSnap.data() } as StoredEmailChangeRequest;
+    assertPendingStatus(request.status, 'Email change request');
 
-  // 1. Update main guest record
-  batch.update(doc(db, 'guests', guestId), {
-    email: requestedEmail,
-    maskedEmail,
-    updatedAt: serverTimestamp(),
+    const { guestId } = request;
+    const requestedEmail = normalizeEmail(request.requestedEmail);
+    const guestRef = doc(db, 'guests', guestId);
+    const guestSnap = await transaction.get(guestRef);
+    if (!guestSnap.exists()) {
+      throw new Error('Guest not found');
+    }
+
+    const guest = { id: guestSnap.id, ...guestSnap.data() } as Guest;
+    if (guest.status !== 'active') {
+      throw new Error('Guest is no longer active');
+    }
+
+    const maskedEmail = maskEmail(requestedEmail);
+    const emailHash = await hashEmailForLookup(requestedEmail);
+
+    transaction.update(guestRef, {
+      email: requestedEmail,
+      maskedEmail,
+      updatedAt: serverTimestamp(),
+    });
+
+    transaction.set(
+      doc(db, 'guest_search_index', guestId),
+      {
+        fullName: guest.fullName,
+        normalizedName: guest.normalizedName,
+        maskedEmail,
+        emailHash,
+        status: 'active',
+      },
+      { merge: true }
+    );
+
+    transaction.update(requestRef, {
+      status: 'approved',
+      reviewedAt: serverTimestamp(),
+      reviewedBy: adminUid,
+    });
   });
-
-  // 2. Update search index
-  batch.update(doc(db, 'guest_search_index', guestId), {
-    maskedEmail,
-    emailHash,
-  });
-
-  // 3. Update request status
-  batch.update(doc(db, 'email_change_requests', requestId), {
-    status: 'approved',
-    reviewedAt: serverTimestamp(),
-    reviewedBy: adminUid,
-  });
-
-  await batch.commit();
 }
 
 // ─── CSV Import ───────────────────────────────────────────────────────────────
@@ -427,6 +478,16 @@ export async function importGuests(rows: ImportRow[]): Promise<ImportResult> {
   }
 
   await assertAdminFirestoreAccess();
+  const jobRef = doc(collection(db, 'import_jobs'));
+  await setDoc(jobRef, {
+    status: 'running',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    created: 0,
+    skipped: 0,
+    errorCount: 0,
+    totalRows: rows.length,
+  });
 
   // Optimization: Only check emails that are actually in the import list
   const rowsToProcess = rows.filter(r => r.email && EMAIL_RE.test(r.email.trim()));
@@ -517,6 +578,14 @@ export async function importGuests(rows: ImportRow[]): Promise<ImportResult> {
       }
     }
   }
+
+  await setDoc(jobRef, {
+    status: errors.length > 0 ? 'failed' : 'completed',
+    updatedAt: serverTimestamp(),
+    created,
+    skipped,
+    errorCount: errors.length,
+  }, { merge: true });
 
   return { created, skipped, errors };
 }

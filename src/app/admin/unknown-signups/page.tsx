@@ -1,10 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { listUnknownSignupRequests, approveUnknownSignup, denyRequest } from '@/lib/firebase/admin';
-import { getCurrentUser } from '@/lib/firebase/auth';
 import type { UnknownSignupRequest } from '@/types/firebase';
 import { formatAdminDate, getActionErrorMessage } from '@/lib/admin-ui';
+import {
+  approveUnknownSignupRequest,
+  denyUnknownSignupRequest,
+  loadUnknownSignupReviewRequests,
+  splitReviewRequests,
+} from '@/lib/services/admin/reviews';
 
 export default function UnknownSignupsPage() {
   const [requests, setRequests] = useState<UnknownSignupRequest[]>([]);
@@ -17,7 +21,7 @@ export default function UnknownSignupsPage() {
   async function load() {
     setLoading(true);
     setLoadError(null);
-    try { setRequests(await listUnknownSignupRequests()); }
+    try { setRequests(await loadUnknownSignupReviewRequests()); }
     catch (error) { setLoadError(getActionErrorMessage(error, 'Failed to load requests.')); }
     finally { setLoading(false); }
   }
@@ -25,29 +29,24 @@ export default function UnknownSignupsPage() {
   useEffect(() => { load(); }, []);
 
   async function handleApprove(id: string) {
-    const uid = getCurrentUser()?.uid;
-    if (!uid) return;
     setActionId(id);
     setPendingAction(null);
     setActionError(null);
-    try { await approveUnknownSignup(id, uid); await load(); }
+    try { await approveUnknownSignupRequest(id); await load(); }
     catch (error) { setActionError(getActionErrorMessage(error, 'Failed to approve request.')); }
     finally { setActionId(null); }
   }
 
   async function handleDeny(id: string) {
-    const uid = getCurrentUser()?.uid;
-    if (!uid) return;
     setActionId(id);
     setPendingAction(null);
     setActionError(null);
-    try { await denyRequest('unknown_signup_requests', id, uid); await load(); }
+    try { await denyUnknownSignupRequest(id); await load(); }
     catch (error) { setActionError(getActionErrorMessage(error, 'Failed to deny request.')); }
     finally { setActionId(null); }
   }
 
-  const pending = requests.filter((r) => r.status === 'pending');
-  const reviewed = requests.filter((r) => r.status !== 'pending');
+  const { pending, reviewed } = splitReviewRequests(requests);
 
   return (
     <div>

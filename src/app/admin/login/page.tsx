@@ -3,16 +3,12 @@
 import { Suspense, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  sendSignInLinkToEmail,
-  isSignInWithEmailLink,
-  signInWithEmailLink,
-  type AuthError,
-} from 'firebase/auth';
-import { auth } from '@/lib/firebase/config';
-import { getAdminAccess, getAppUrl } from '@/lib/firebase/auth';
-import { normalizeEmail } from '@/lib/firebase/email';
+  completeAdminSignIn as finishAdminSignIn,
+  getStoredAdminEmail,
+  isAdminSignInLink,
+  sendAdminSignInLink,
+} from '@/lib/services/admin/auth';
 
-const EMAIL_KEY = 'tindz_adminEmailForSignIn';
 type AdminLoginState =
   | 'idle'
   | 'sending'
@@ -28,51 +24,33 @@ function AdminLoginContent() {
   const [state, setState] = useState<AdminLoginState>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [requiresManualCompletion, setRequiresManualCompletion] = useState(false);
-  const effectiveEmail = email;
 
-  const completeAdminSignIn = useCallback(async (submittedEmail: string) => {
+  const runAdminSignInCompletion = useCallback(async (submittedEmail: string) => {
     setState('completing');
     setErrorMsg(null);
 
-    try {
-      const result = await signInWithEmailLink(auth, submittedEmail, window.location.href);
-      localStorage.removeItem(EMAIL_KEY);
-
-      const access = await getAdminAccess(result.user);
-      if (!access.allowed) {
-        setErrorMsg('Your account does not have admin access. Contact the project owner.');
-        setState('error');
-        await auth.signOut();
-        return;
-      }
-
+    const result = await finishAdminSignIn(submittedEmail, window.location.href);
+    if (result.status === 'success') {
       router.replace('/admin/dashboard');
-    } catch (error) {
-      const authError = error as Partial<AuthError>;
-      if (authError.code === 'auth/invalid-email') {
-        setErrorMsg('This sign-in link was opened without the matching email. Enter the same email you requested the link for.');
-        setState('email_not_found');
-        setRequiresManualCompletion(true);
-        return;
-      }
-
-      if (authError.code === 'auth/expired-action-code' || authError.code === 'auth/invalid-action-code') {
-        setErrorMsg('Sign-in link is invalid or expired. Please request a new one.');
-        setState('error');
-        return;
-      }
-
-      setErrorMsg('Unable to complete sign-in. Please request a new link and try again.');
-      setState('error');
+      return;
     }
+
+    setErrorMsg(result.message);
+    if (result.status === 'manual-email-required') {
+      setState('email_not_found');
+      setRequiresManualCompletion(true);
+      return;
+    }
+
+    setState('error');
   }, [router]);
 
   // On load — check if this is a return from an email link
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (!isSignInWithEmailLink(auth, window.location.href)) return;
+    if (!isAdminSignInLink(window.location.href)) return;
 
-    const savedEmail = localStorage.getItem(EMAIL_KEY);
+    const savedEmail = getStoredAdminEmail();
     if (!savedEmail) {
       queueMicrotask(() => {
         setRequiresManualCompletion(true);
@@ -81,26 +59,22 @@ function AdminLoginContent() {
     }
 
     const timeoutId = window.setTimeout(() => {
-      void completeAdminSignIn(savedEmail);
+      void runAdminSignInCompletion(savedEmail);
     }, 0);
 
     return () => window.clearTimeout(timeoutId);
-  }, [completeAdminSignIn]);
+  }, [runAdminSignInCompletion]);
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
-    if (!effectiveEmail.trim()) return;
-    const normalizedEmail = normalizeEmail(effectiveEmail);
+    if (!email.trim()) return;
 
     setState('sending');
     setErrorMsg(null);
 
     try {
-      await sendSignInLinkToEmail(auth, normalizedEmail, {
-        url: `${getAppUrl()}/admin/login`,
-        handleCodeInApp: true,
-      });
-      localStorage.setItem(EMAIL_KEY, normalizedEmail);
+      const normalizedEmail = await sendAdminSignInLink(email);
+      setEmail(normalizedEmail);
       setState('sent');
     } catch {
       setErrorMsg('Failed to send sign-in email. Make sure Email Link auth is enabled in Firebase.');
@@ -113,11 +87,9 @@ function AdminLoginContent() {
     const submittedEmail = manualEmail;
     if (!submittedEmail.trim()) return;
 
-    const normalizedEmail = normalizeEmail(submittedEmail);
-
     setState('completing');
     setRequiresManualCompletion(false);
-    await completeAdminSignIn(normalizedEmail);
+    await runAdminSignInCompletion(submittedEmail);
   }
 
   return (
@@ -152,7 +124,7 @@ function AdminLoginContent() {
                 <input
                   type="email"
                   placeholder="your@email.com"
-                  value={effectiveEmail}
+                  value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
                   autoFocus
@@ -183,7 +155,7 @@ function AdminLoginContent() {
                 <div className="text-2xl mb-2">📬</div>
                 <p className="font-body font-semibold text-on-surface mb-1">Check your inbox</p>
                 <p className="font-body text-sm text-on-surface-variant">
-                  Your sign-in link was sent to <span className="font-medium text-on-surface">{effectiveEmail}</span>
+                  Your sign-in link was sent to <span className="font-medium text-on-surface">{email}</span>
                 </p>
               </div>
               <p className="font-body text-xs text-on-surface-variant">

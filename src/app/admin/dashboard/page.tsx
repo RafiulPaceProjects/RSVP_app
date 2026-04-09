@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { getDashboardStats, type DashboardStats } from '@/lib/firebase/admin';
 import { getActionErrorMessage } from '@/lib/admin-ui';
+import { loadAdminDashboard, type AdminDashboardViewModel } from '@/lib/services/admin/dashboard';
 
 function StatCard({
   label,
@@ -38,11 +38,11 @@ function StatCard({
 }
 
 export default function DashboardPage() {
-  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [stats, setStats] = useState<AdminDashboardViewModel | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    getDashboardStats()
+    loadAdminDashboard()
       .then(setStats)
       .catch((err) => setError(getActionErrorMessage(err, 'Failed to load dashboard stats.')));
   }, []);
@@ -63,13 +63,6 @@ export default function DashboardPage() {
     );
   }
 
-  const rsvpPct =
-    stats.totalGuests > 0
-      ? Math.round((stats.totalRSVPs / stats.totalGuests) * 100)
-      : 0;
-  const pendingRsvps = Math.max(stats.totalGuests - stats.totalRSVPs, 0);
-  const needsReview = stats.pendingUnknownSignups + stats.pendingEmailChanges;
-
   return (
     <div className="space-y-6">
       <div className="rounded-[2rem] bg-surface-container-lowest p-6 shadow-ambient md:p-8">
@@ -83,15 +76,15 @@ export default function DashboardPage() {
         <div className="mt-6 grid gap-3 sm:grid-cols-3">
           <div className="rounded-2xl bg-surface px-4 py-3">
             <p className="text-[11px] font-body uppercase tracking-[0.18em] text-on-surface-variant">Response rate</p>
-            <p className="mt-2 font-display text-2xl font-bold tracking-tight text-on-surface">{rsvpPct}%</p>
+            <p className="mt-2 font-display text-2xl font-bold tracking-tight text-on-surface">{stats.responseRatePct}%</p>
           </div>
           <div className="rounded-2xl bg-surface px-4 py-3">
             <p className="text-[11px] font-body uppercase tracking-[0.18em] text-on-surface-variant">Pending RSVPs</p>
-            <p className="mt-2 font-display text-2xl font-bold tracking-tight text-on-surface">{pendingRsvps}</p>
+            <p className="mt-2 font-display text-2xl font-bold tracking-tight text-on-surface">{stats.pendingRsvps}</p>
           </div>
           <div className="rounded-2xl bg-surface px-4 py-3">
             <p className="text-[11px] font-body uppercase tracking-[0.18em] text-on-surface-variant">Open queue</p>
-            <p className="mt-2 font-display text-2xl font-bold tracking-tight text-on-surface">{needsReview}</p>
+            <p className="mt-2 font-display text-2xl font-bold tracking-tight text-on-surface">{stats.openQueue}</p>
           </div>
         </div>
       </div>
@@ -101,12 +94,12 @@ export default function DashboardPage() {
         <StatCard
           label="RSVPs received"
           value={stats.totalRSVPs}
-          sub={`${rsvpPct}% response rate`}
+          sub={`${stats.responseRatePct}% response rate`}
           href="/admin/rsvps"
         />
         <StatCard label="Attending (Yes)" value={stats.yesCount} href="/admin/rsvps" />
         <StatCard label="Not attending (No)" value={stats.noCount} href="/admin/rsvps" />
-        <StatCard label="Pending RSVP" value={pendingRsvps} href="/admin/rsvps" />
+        <StatCard label="Pending RSVP" value={stats.pendingRsvps} href="/admin/rsvps" />
         <StatCard
           label="Invitation review requests"
           value={stats.pendingUnknownSignups}
@@ -140,17 +133,17 @@ export default function DashboardPage() {
             >
               Check RSVP coverage
               <span className="block text-xs text-on-surface-variant mt-1">
-                {pendingRsvps} guests still have a pending response.
+                {stats.pendingRsvps} guests still have a pending response.
               </span>
             </Link>
             <Link
-              href={needsReview > 0 ? '/admin/unknown-signups' : '/admin/guests'}
+              href={stats.openQueue > 0 ? '/admin/unknown-signups' : '/admin/guests'}
               className="block rounded-2xl bg-surface px-4 py-3 font-body text-sm text-on-surface transition-colors hover:bg-surface-container-highest"
             >
               Work the review queue
               <span className="block text-xs text-on-surface-variant mt-1">
-                {needsReview > 0
-                  ? `${needsReview} requests are waiting for review.`
+                {stats.openQueue > 0
+                  ? `${stats.openQueue} requests are waiting for review.`
                   : 'Nothing is waiting for review right now.'}
               </span>
             </Link>
